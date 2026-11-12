@@ -59,6 +59,12 @@ Create the table automatically on first run. Use parameterised queries only.
 - `data/demo/` holds synthetic receipts only.
 - Do not log full account numbers or names.
 
+## Git branches
+
+- `main` is stable and only updated from `develop` by pull request. Never commit to `main` directly.
+- `develop` joins finished features. Work happens on `feature/...` branches (see the table in
+  `README.md`); new work gets a new `feature/<name>` or `fix/<name>` branch from `develop`.
+
 ## Conventions
 
 - Python 3.10+, type hints on public functions, short docstrings.
