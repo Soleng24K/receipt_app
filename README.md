@@ -115,6 +115,42 @@ receipt_app/
 | Doung Rachana | Database and History page (`core/db.py`, `pages/1_History.py`) |
 | Chhorn Roththida | Duplicate warning (`core/db.py` duplicate check, on the Verify page) |
 
+## Branches
+
+| Branch | What it is for | Who works on it |
+|---|---|---|
+| `main` | The stable version that works. Used for demos and the final submission. | Only updated from `develop` |
+| `develop` | Finished features are joined here and tested together. | Everyone, through pull requests |
+| `feature/verify-page` | Verify page, connecting all parts (`app.py`) | Niem Vannara |
+| `feature/model-detector` | ELA, field crops, model scoring (`core/preprocess.py`, `core/detector.py`) | Thy Sovanrina |
+| `feature/ocr` | Find and read fields (`core/ocr.py`) | Thy Sovanrina |
+| `feature/model-page` | Model page (`pages/2_Model.py`) | Thy Sovanrina |
+| `feature/database-history` | Database and History page (`core/db.py`, `pages/1_History.py`) | Doung Rachana |
+| `feature/duplicate-warning` | Duplicate check (`core/db.py`) and the warning on the Verify page | Chhorn Roththida |
+
+### How to work on your branch
+
+1. Switch to your branch and bring in what others have finished:
+   ```bash
+   git fetch
+   git switch feature/ocr          # use your own branch name
+   git merge origin/develop
+   ```
+2. Commit small steps with a clear message, then `git push`.
+3. When your feature works, open a **pull request** on GitHub from your branch into `develop`.
+   Another member reviews it, then it is merged.
+4. When `develop` works as a whole (the app runs and the tests pass), the team leader opens a
+   pull request from `develop` into `main`.
+
+### Rules
+
+- Never push straight to `main`.
+- New work that is not in the table gets its own branch from `develop`:
+  `git switch -c feature/<short-name> origin/develop` (or `fix/<short-name>` for a bug fix).
+- `feature/database-history` and `feature/duplicate-warning` both change `core/db.py`.
+  Merge `develop` into your branch often so you do not get large conflicts.
+- Never commit real receipts or `data/receipts.db` (see Privacy below).
+
 ## Privacy
 
 - Real receipts are **never** committed to git and **never** stored by the app.
