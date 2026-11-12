@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+
+# Streamlit secrets
+.streamlit/secrets.toml
+
+# Database (created at runtime; may contain receipt details)
+data/*.db
+data/*.sqlite
+
+# REAL receipts must never be committed
+real/
+data/real/
+*.real.jpg
+*.real.png
+
+# Training data and large runs (keep these in Google Drive)
+data/crops/
+runs/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
