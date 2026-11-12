@@ -16,3 +16,4 @@ Important project decisions and the reason for each. Add new ones at the bottom,
 | Nov 2026 | Kept original training settings (v3), not strong regularisation (v2) | v2 reduced overfitting but lowered accuracy (test AUC 0.952 → 0.931), especially on copy-move |
 | Nov 2026 | Database stores fields + image fingerprint, never images | Privacy |
 | Nov 2026 | 5 features, 3 pages (Verify, History, Model) | Cover Streamlit + ML + database without too much scope |
+| Nov 2026 | Git branches: `main` (stable), `develop` (join and test), one `feature/...` branch per feature, merged by pull request | Each member can work without breaking the others' code, and `main` always has a working version for demos |
