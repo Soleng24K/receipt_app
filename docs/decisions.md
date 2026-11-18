@@ -17,3 +17,9 @@ Important project decisions and the reason for each. Add new ones at the bottom,
 | Nov 2026 | Database stores fields + image fingerprint, never images | Privacy |
 | Nov 2026 | 5 features, 3 pages (Verify, History, Model) | Cover Streamlit + ML + database without too much scope |
 | Nov 2026 | Git branches: `main` (stable), `develop` (join and test), one `feature/...` branch per feature, merged by pull request | Each member can work without breaking the others' code, and `main` always has a working version for demos |
+| Nov 2026 | `core/pipeline.py` runs one check end to end; the OCR reader and the scoring function are passed in | The whole check can be tested without EasyOCR or torch, and the page caches the real reader and model |
+| Nov 2026 | Field finding: label words in `config.FIELD_LABELS`, value to the right of or below the label; the amount is the biggest money text | Works for both "label: value" rows and "label above value" layouts without one parser per bank |
+| Nov 2026 | "Used before" = same image SHA-256, or same transaction ID ignoring spaces and case; worked out when the history is read, not stored | Keeps the table as planned and catches a receipt that was screenshotted again |
+| Nov 2026 | An unrecognised layout is still checked, with a warning | Better to show a careful result than nothing; the warning says the model only knows ABA, ACLEDA and WING |
+| Nov 2026 | Shared look in `ui.py`; own sidebar links (`showSidebarNavigation = false`) | Streamlit would label the home page "app"; this keeps the file names and shows Verify / History / Model |
+| Nov 2026 | Crop resize filter and placement are settings (`CROP_RESAMPLE`, `CROP_ALIGN`) set to bilinear / centred until checked against `common.py` | They are not written down; a mismatch gives wrong scores without any error |

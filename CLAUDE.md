@@ -74,6 +74,13 @@ Create the table automatically on first run. Use parameterised queries only.
 
 ## Current status
 
-- Model: training the final version (v3) in Colab; files will be copied into `model/`.
-- OCR, database and pages: not started (structure only).
+- Model: training the final version (v3) in Colab; files will be copied into `model/`
+  (expected formats in `model/README.md`).
+- First full version of OCR, preprocessing, detector, database and all three pages is on
+  `feature/streamlit-app` (shared look in `ui.py`, end-to-end check in `core/pipeline.py`).
+- Still to do:
+  - confirm `CROP_RESAMPLE` and `CROP_ALIGN` in `core/config.py` against `common.py`;
+  - tune `FIELD_LABELS` and `LAYOUT_KEYWORDS` on the synthetic demo receipts and add the
+    templates' fictional bank names;
+  - put synthetic demo receipts in `data/demo/`.
 - Decisions so far are recorded in `docs/decisions.md`. Add new ones there.
