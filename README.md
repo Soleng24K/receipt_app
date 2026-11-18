@@ -170,7 +170,7 @@ receipt_app/
 
 | Part | Status |
 |---|---|
-| Model training | In progress |
-| OCR / field reading | Not started |
-| Database | Not started |
-| Streamlit pages | Not started |
+| Model training | In progress (v3); copy the files into `model/` when done |
+| OCR / field reading | First version; tune labels on the demo receipts |
+| Database | Done (history, used-before warning) |
+| Streamlit pages | Done (Verify, History, Model) |
