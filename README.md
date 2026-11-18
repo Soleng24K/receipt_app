@@ -4,7 +4,8 @@ A Streamlit app that checks whether a payment receipt screenshot was **edited**.
 Upload a screenshot from ABA, ACLEDA or WING and the app answers **Genuine** or **Edited**,
 shows a score for each field, and warns if the same receipt was already used.
 
-> Class M1 · Team leader: Niem Vannara · Members: Niem Vannara, Thy Sovanrina, Doung Rachana, Chhorn Roththida
+> Class M1 · Team leader: Niem Vannara 
+> Members: Niem Vannara, Thy Sovanrina, Doung Rachana, Chhorn Roththida
 
 ---
 
