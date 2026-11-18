@@ -1,4 +1,5 @@
 [theme]
+base = "light"
 primaryColor = "#791F25"
 backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F4ECEC"
@@ -6,7 +7,8 @@ textColor = "#2B2B2B"
 font = "sans serif"
 
 [server]
-maxUploadSize = 10   # MB, plenty for a screenshot
+maxUploadSize = 10   # MB, plenty for a screenshot (keep in step with MAX_UPLOAD_MB in core/config.py)
 
 [client]
 toolbarMode = "minimal"
+showSidebarNavigation = false   # the sidebar links are drawn by ui.py (Verify, History, Model)
