@@ -1,7 +1,9 @@
-"""Read the training results: model/metrics.json and model/cutoff_table.csv.
+"""Read the test results shown on the Model page: model/metrics.json and model/cutoff_table.csv.
+
+Both files are optional and only for display. The receipt cut-off used to decide GENUINE / EDITED
+is config.RECEIPT_CUTOFF, not a value from these files.
 
 - load_metrics() -> the parsed metrics.json
-- get_cutoffs(metrics) -> field and receipt cut-offs (never hard-coded anywhere)
 - level_summary(metrics, "receipt") -> ROC-AUC, recall, precision, false alarm rate if present
 - load_cutoff_table() -> cut-off, recall, false_alarm_rate (and precision) as fractions 0-1
 - rates_at(table, cutoff) -> recall and false alarm rate at any cut-off
@@ -11,7 +13,6 @@ Owner: Thy Sovanrina. Expected file formats are described in model/README.md.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -25,30 +26,14 @@ class MetricsError(Exception):
     """A results file is missing or does not contain what the app needs."""
 
 
-@dataclass(frozen=True)
-class Cutoffs:
-    field: float
-    receipt: float
-
-
 def load_metrics(path: Path | None = None) -> dict[str, Any]:
     """Parse metrics.json."""
     path = path or config.METRICS_PATH
     if not path.exists():
-        raise MetricsError(f"{path.name} is not in the model folder yet. Copy it from Google Drive "
-                           "(runs_final/both/).")
+        raise MetricsError(f"{path.name} is not in the model folder. Add it to show the test "
+                           "results here (see model/README.md).")
     with path.open(encoding="utf-8") as f:
         return json.load(f)
-
-
-def get_cutoffs(metrics: dict[str, Any]) -> Cutoffs:
-    """Field and receipt cut-offs from metrics.json."""
-    try:
-        return Cutoffs(field=float(metrics["field_level"]["threshold"]),
-                       receipt=float(metrics["receipt_level"]["threshold"]))
-    except (KeyError, TypeError, ValueError) as err:
-        raise MetricsError("metrics.json must contain field_level.threshold and "
-                           "receipt_level.threshold.") from err
 
 
 _SUMMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -99,8 +84,8 @@ def load_cutoff_table(path: Path | None = None, level: str = "receipt") -> pd.Da
     """Cut-off trade-off table, sorted by cut-off, with rates as fractions 0-1."""
     path = path or config.CUTOFF_TABLE_PATH
     if not path.exists():
-        raise MetricsError(f"{path.name} is not in the model folder yet. Copy it from Google Drive "
-                           "(runs_final/both/).")
+        raise MetricsError(f"{path.name} is not in the model folder. Add it to show the cut-off "
+                           "trade-off here (see model/README.md).")
     raw = pd.read_csv(path)
     columns = {str(c).lower().strip(): c for c in raw.columns}
     if "level" in columns:

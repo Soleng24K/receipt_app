@@ -13,11 +13,11 @@ import streamlit as st
 # Field names inside a sentence ("The amount looks edited").
 FIELD_IN_SENTENCE = {
     "amount": "amount",
+    "amount2": "second amount",
     "trx_id": "transaction ID",
     "date": "date and time",
-    "receiver": "receiver name",
-    "account": "account number",
-    "reference": "reference number",
+    "from_account": "sender's account number",
+    "to_account": "receiver's account number",
 }
 
 _ICONS = {
@@ -264,5 +264,5 @@ def _sidebar() -> None:
                 details read from them and a fingerprint are kept.</span></div>
               <div>Use this as a helper, not a final judge. When a receipt is flagged, check the
                 payment in your bank app.</div>
-              <div class="ui-foot">Class M1 project · EfficientNet-B0 model</div>
+              <div class="ui-foot">Class M1 project · two EfficientNet-B0 models</div>
             </div>""")

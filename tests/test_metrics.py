@@ -1,4 +1,7 @@
-"""Cut-offs and results come from model/metrics.json and model/cutoff_table.csv."""
+"""Test results for the Model page come from model/metrics.json and model/cutoff_table.csv.
+
+These files are for display only; the decision uses config.RECEIPT_CUTOFF.
+"""
 
 from __future__ import annotations
 
@@ -11,20 +14,9 @@ from core import metrics
 from tests.conftest import write_results
 
 
-def test_cutoffs_read_from_file(tmp_path: Path) -> None:
-    write_results(tmp_path, receipt=0.37, field=0.55)
-    cutoffs = metrics.get_cutoffs(metrics.load_metrics(tmp_path / "metrics.json"))
-    assert cutoffs == metrics.Cutoffs(field=0.55, receipt=0.37)
-
-
 def test_missing_file_gives_a_clear_error(tmp_path: Path) -> None:
     with pytest.raises(metrics.MetricsError, match="metrics.json"):
         metrics.load_metrics(tmp_path / "metrics.json")
-
-
-def test_missing_threshold_gives_a_clear_error() -> None:
-    with pytest.raises(metrics.MetricsError, match="receipt_level.threshold"):
-        metrics.get_cutoffs({"field_level": {"threshold": 0.5}})
 
 
 def test_summary_finds_nested_keys_and_percentages() -> None:
