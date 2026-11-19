@@ -57,6 +57,19 @@ def test_history_page_lists_checks_and_repeats(app_dir: Path) -> None:
     assert "#1" in text and "Same as #1" not in text
 
 
+def test_history_page_deletes_a_check(app_dir: Path) -> None:
+    for sha, trx in (("a", "111"), ("b", "222")):
+        db.save_check(image_sha256=sha * 64, trx_id=trx, amount="5.00 USD", date_text=None,
+                      bank_layout="ABA", result="GENUINE", field_scores={"amount": 0.1})
+    at = open_page("pages/1_History.py")
+    at.selectbox(key="h_delete_pick").set_value(1).run()
+    assert at.button(key="h_delete").disabled  # must tick the box first
+    at.checkbox(key="h_delete_sure").check().run()
+    at.button(key="h_delete").click().run()
+    assert not at.exception
+    assert [c.id for c in db.list_checks()] == [2]
+
+
 def test_model_page_without_results(app_dir: Path) -> None:
     at = open_page("pages/2_Model.py")
     assert not at.exception

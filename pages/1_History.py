@@ -1,6 +1,7 @@
 """History page.
 
 Feature 3: show past checks from the database, with filters by date and result.
+A check can be deleted (for test checks before a demo).
 Owner: Doung Rachana. Uses core.db.
 """
 
@@ -61,6 +62,8 @@ def to_csv(checks: list[db.Check]) -> bytes:
 
 st.title("History")
 ui.lead("Every check saved in the database, newest first. Click a row to see its field scores.")
+if "h_deleted" in st.session_state:  # set by the Delete button below, shown after the rerun
+    st.toast(f"Check #{st.session_state.pop('h_deleted')} deleted.", icon=":material/check:")
 
 c1, c2, c3, c4, c5 = st.columns([1, 1, 1.5, 1.4, 1.1], vertical_alignment="bottom")
 result_pick = c1.selectbox("Result", ["All", "Genuine", "Edited"], key="h_result")
@@ -109,3 +112,17 @@ if len(checks) > len(shown):
     ui.caption(f"Showing the newest {len(shown)} of {len(checks)} checks. Use the filters to find older ones.")
 st.download_button("Download as CSV", to_csv(checks), file_name="receipt-checks.csv", mime="text/csv",
                    icon=":material/download:")
+
+with st.expander("Delete a check", icon=":material/delete:"):
+    ui.caption("For removing test checks, for example before a demo. This cannot be undone.")
+    by_id = {c.id: c for c in checks}
+    pick = st.selectbox("Check", list(by_id), key="h_delete_pick",
+                        format_func=lambda i: f"#{i} · {by_id[i].trx_id or 'no transaction ID'} · "
+                                              f"{by_id[i].result.title()}")
+    sure = st.checkbox(f"Yes, delete check #{pick}", key="h_delete_sure")
+    if st.button("Delete", type="primary", disabled=not sure, key="h_delete",
+                 icon=":material/delete:"):
+        db.delete_check(pick)
+        del st.session_state["h_delete_sure"]
+        st.session_state["h_deleted"] = pick
+        st.rerun()
