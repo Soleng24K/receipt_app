@@ -4,6 +4,7 @@
 - save_check(...) -> store the extracted fields, image SHA-256, result and scores (never the image)
 - find_duplicate(trx_id, image_sha256) -> the first earlier check with the same ID or the same image
 - list_checks(filters) -> rows for the History page, each marked with the check it repeats
+- delete_check(id) -> remove one check, e.g. a test check before the demo
 Owners: Doung Rachana (history), Chhorn Roththida (duplicates).
 
 Privacy: only the transaction ID, amount, date text, layout, result and scores are stored.
@@ -155,6 +156,16 @@ def find_duplicate(trx_id: str | None, image_sha256: str,
     earlier = _to_check(row)
     return Duplicate(check=earlier, same_image=earlier.image_sha256 == image_sha256,
                      same_trx=trx is not None and normalise_trx(earlier.trx_id) == trx)
+
+
+def delete_check(check_id: int, path: Path | None = None) -> bool:
+    """Remove one saved check. True if it existed.
+
+    "Used before" marks are worked out when the history is read, so they update by themselves.
+    """
+    with closing(_connect(path)) as conn, conn:
+        cursor = conn.execute("DELETE FROM checks WHERE id = ?", (int(check_id),))
+        return cursor.rowcount > 0
 
 
 def _duplicate_map(conn: sqlite3.Connection) -> dict[int, int]:

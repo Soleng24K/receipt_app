@@ -97,6 +97,16 @@ def test_history_filters(tmp_path: Path) -> None:
     assert ids(trx_query="b 2") == [b]
 
 
+def test_delete_check(tmp_path: Path) -> None:
+    path = tmp_path / "r.db"
+    first = save(path, checked_at=datetime(2026, 11, 12, 10, 5))
+    second = save(path, image_sha256="d" * 64, checked_at=datetime(2026, 11, 13, 9, 55))
+    assert db.delete_check(first, path=path)
+    [left] = db.list_checks(path=path)
+    assert left.id == second and left.duplicate_of is None  # no longer a repeat
+    assert not db.delete_check(first, path=path)  # already gone
+
+
 def test_search_text_is_treated_as_data(tmp_path: Path) -> None:
     path = tmp_path / "r.db"
     tricky = "X'); DROP TABLE checks; --"
