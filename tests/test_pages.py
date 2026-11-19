@@ -29,7 +29,8 @@ def test_verify_page_shows_setup_steps_when_model_is_missing(app_dir: Path) -> N
     assert not at.exception
     assert at.title[0].value == "Verify a receipt"
     text = page_text(at)
-    assert "Setup needed" in text and "metrics.json" in text
+    assert "Setup needed" in text and ("both.pt" in text or "PyTorch" in text)
+    assert "metrics.json" not in text  # only the two model files are needed to check receipts
     assert "A score for each field" in text
 
 
@@ -61,13 +62,14 @@ def test_model_page_without_results(app_dir: Path) -> None:
     assert not at.exception
     text = page_text(at)
     assert "No test results yet" in text and "No trade-off table yet" in text
+    assert "Cut-off in use: 0.70" in text
 
 
 def test_model_page_with_results(app_dir: Path) -> None:
-    write_results(app_dir)
+    write_results(app_dir)  # its 0.42 cut-off must be ignored: the app uses config.RECEIPT_CUTOFF
     at = open_page("pages/2_Model.py")
     assert not at.exception
-    assert at.slider(key="cut").value == 0.42
+    assert at.slider(key="cut").value == 0.70
     assert "87.1%" in page_text(at) and "Chosen cut-off" in page_text(at)
 
     at.slider(key="cut").set_value(0.8).run()

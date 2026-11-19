@@ -1,14 +1,50 @@
-"""ELA and crops must use the same settings as training (see CLAUDE.md)."""
+"""ELA and crops must match the v4 training code exactly (see CLAUDE.md)."""
 
 from __future__ import annotations
 
 import io
 
 import numpy as np
-from PIL import Image, ImageDraw
+import pytest
+from PIL import Image, ImageDraw, ImageFont
 
 from core import config, preprocess
 
+
+# --- Copied from the v4 training code. Do not edit: the app must give the same pixels. ----------
+
+def train_ink_box(img, b, pad=4):
+    x0, y0 = max(0, int(b[0]) - pad), max(0, int(b[1]) - pad)
+    x1, y1 = min(img.width, int(b[2]) + pad + 1), min(img.height, int(b[3]) + pad + 1)
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return b
+    a = np.asarray(img.crop((x0, y0, x1, y1)).convert("L")).astype(np.int16)
+    edge = np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]])
+    bg = np.median(edge)
+    ys, xs = np.where(np.abs(a - bg) > 40)
+    if len(xs) == 0:
+        return b
+    return (x0 + xs.min(), y0 + ys.min(), x0 + xs.max() + 1, y0 + ys.max() + 1)
+
+
+def train_fit(im, fill):
+    s = min(128 / im.height, 512 / im.width)
+    im = im.resize((max(1, int(im.width * s)), max(1, int(im.height * s))), Image.BILINEAR)
+    canvas = Image.new("RGB", (512, 128), fill)
+    canvas.paste(im, (0, (128 - im.height) // 2))
+    return canvas
+
+
+def train_crops(img, ela, box):
+    """Steps 2-5 of the v4 notes: ink box, padding clamped to the image, crop RGB + ELA, fit()."""
+    b = train_ink_box(img, box)
+    pad = 10 * (img.width / 1200)
+    area = (max(0, b[0] - pad), max(0, b[1] - pad), min(img.width, b[2] + pad), min(img.height, b[3] + pad))
+    rgb_crop, ela_crop = img.crop(area), ela.crop(area)
+    return train_fit(rgb_crop, rgb_crop.getpixel((1, 1))), train_fit(ela_crop, (0, 0, 0))
+
+
+# --- Test images ---------------------------------------------------------------------------------
 
 def receipt_image(width: int = 600, height: int = 900) -> Image.Image:
     img = Image.new("RGB", (width, height), (250, 250, 248))
@@ -19,13 +55,73 @@ def receipt_image(width: int = 600, height: int = 900) -> Image.Image:
     return img
 
 
+def text_receipt(width: int, height: int) -> tuple[Image.Image, list[tuple]]:
+    """A receipt with real text, and loose OCR-like boxes around each piece of text."""
+    img = Image.new("RGB", (width, height), (247, 248, 250))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle((0, 0, width, height // 10), fill=(18, 62, 112))
+    font = ImageFont.load_default(size=max(14, width // 28))
+    big = ImageFont.load_default(size=max(24, width // 12))
+    texts = [
+        ((width * 0.06, height * 0.03), "Sample Bank", big, (255, 255, 255)),
+        ((width * 0.20, height * 0.16), "-25.00 USD", big, (20, 24, 30)),
+        ((width * 0.06, height * 0.32), "Trx. ID:", font, (110, 110, 120)),
+        ((width * 0.52, height * 0.32), "102938475610", font, (20, 24, 30)),
+        ((width * 0.06, height * 0.40), "From account:", font, (110, 110, 120)),
+        ((width * 0.55, height * 0.40), "000 123 456", font, (20, 24, 30)),
+        ((width * 0.06, height * 0.48), "Transaction date:", font, (110, 110, 120)),
+        ((width * 0.48, height * 0.48), "17 Nov 2026 14:32", font, (20, 24, 30)),
+        ((width * 0.70, height * 0.97), "edge", font, (20, 24, 30)),  # runs off the bottom
+    ]
+    boxes = []
+    for i, ((x, y), text, f, colour) in enumerate(texts):
+        draw.text((x, y), text, fill=colour, font=f)
+        x0, y0, x1, y1 = draw.textbbox((x, y), text, font=f)
+        loose = (3 + i) % 9 + 2  # OCR boxes are a few pixels too big, by different amounts
+        boxes.append((int(x0) - loose, int(y0) - loose + 1, int(np.ceil(x1)) + loose, int(np.ceil(y1)) + loose))
+    boxes.append((int(width * 0.3), int(height * 0.7), int(width * 0.6), int(height * 0.74)))  # no ink
+    boxes.append((width - 40, 5, width + 30, 60))  # past the right edge
+    return img, boxes
+
+
+# --- Tests ---------------------------------------------------------------------------------------
+
 def test_settings_match_training() -> None:
     assert config.ELA_QUALITY == 90
     assert config.ELA_SCALE == 20
+    assert config.INK_PAD_PX == 4 and config.INK_THRESHOLD == 40
     assert (config.CROP_H, config.CROP_W) == (128, 512)
     assert config.FIELD_PAD_PX == 10 and config.PAD_REF_WIDTH == 1200
     assert config.IMAGENET_MEAN == (0.485, 0.456, 0.406)
     assert config.IMAGENET_STD == (0.229, 0.224, 0.225)
+
+
+@pytest.mark.parametrize("size", [(1179, 1600), (720, 1280), (1200, 900)])
+def test_crops_match_the_training_code(size: tuple[int, int]) -> None:
+    img, boxes = text_receipt(*size)
+    ela = preprocess.ela_image(img)
+    for box in boxes:
+        got_rgb, got_ela = preprocess.crop_field(img, ela, box)
+        want_rgb, want_ela = train_crops(img, ela, box)
+        assert np.array_equal(np.asarray(got_rgb), np.asarray(want_rgb)), box
+        assert np.array_equal(np.asarray(got_ela), np.asarray(want_ela)), box
+
+
+def test_ink_box_matches_the_training_code() -> None:
+    img, boxes = text_receipt(1179, 1600)
+    for box in boxes:
+        assert tuple(map(int, preprocess.ink_box(img, box))) == tuple(map(int, train_ink_box(img, box)))
+
+
+def test_ink_box_tightens_to_the_text() -> None:
+    img = Image.new("RGB", (400, 200), (255, 255, 255))
+    ImageDraw.Draw(img).rectangle((100, 50, 199, 69), fill=(0, 0, 0))  # ink: x 100-199, y 50-69
+    assert preprocess.ink_box(img, (90, 45, 215, 80)) == (100, 50, 200, 70)
+
+
+def test_ink_box_without_ink_keeps_the_box() -> None:
+    img = Image.new("RGB", (400, 200), (255, 255, 255))
+    assert preprocess.ink_box(img, (90, 45, 215, 80)) == (90, 45, 215, 80)
 
 
 def test_ela_matches_manual_computation() -> None:
@@ -44,10 +140,10 @@ def test_ela_drops_alpha_and_keeps_size() -> None:
     assert ela.mode == "RGB" and ela.size == (300, 200)
 
 
-def test_padding_scales_with_width() -> None:
+def test_padding_scales_with_width_and_is_not_rounded() -> None:
     assert preprocess.field_padding(1200) == 10
     assert preprocess.field_padding(600) == 5
-    assert preprocess.field_padding(2400) == 20
+    assert preprocess.field_padding(1000) == pytest.approx(25 / 3)
 
 
 def test_padded_box_stays_inside_image() -> None:
@@ -55,18 +151,30 @@ def test_padded_box_stays_inside_image() -> None:
     assert preprocess.padded_box((100, 100, 200, 120), (1200, 800)) == (90, 90, 210, 130)
 
 
-def test_crop_keeps_aspect_ratio_and_pads_with_corner_colour_and_black() -> None:
+def test_crop_keeps_aspect_ratio_and_pads_with_pixel_colour_and_black() -> None:
     background = (12, 34, 56)
     img = Image.new("RGB", (1200, 800), background)
     ImageDraw.Draw(img).rectangle((100, 100, 399, 119), fill=(240, 240, 240))
     ela = preprocess.ela_image(img)
     rgb_crop, ela_crop = preprocess.crop_field(img, ela, (100, 100, 400, 120))
     assert rgb_crop.size == ela_crop.size == (512, 128)
-    # Padded box is 320 x 40, so it fits as 512 x 64, centred: rows 0-31 and 96-127 are padding.
+    # Padded box is 320 x 40, so it fits as 512 x 64, centred vertically: rows 0-31 and 96-127 are padding.
     rgb = np.asarray(rgb_crop)
     assert (rgb[0] == background).all() and (rgb[127] == background).all()
     assert (np.asarray(ela_crop)[0] == 0).all() and (np.asarray(ela_crop)[127] == 0).all()
     assert (rgb[64] != background).any()
+
+
+def test_short_crop_sits_at_the_left_edge() -> None:
+    white = (255, 255, 255)
+    img = Image.new("RGB", (1200, 800), white)
+    ImageDraw.Draw(img).rectangle((100, 100, 139, 139), fill=(0, 0, 0))
+    ela = preprocess.ela_image(img)
+    rgb_crop, ela_crop = preprocess.crop_field(img, ela, (100, 100, 140, 140))
+    rgb, ela_arr = np.asarray(rgb_crop), np.asarray(ela_crop)
+    assert (rgb[64, 40:90] < 50).all()               # the black square is on the left
+    assert (rgb[:, 200:] == white).all()             # the right side is padding
+    assert (ela_arr[:, 200:] == 0).all()
 
 
 def test_input_is_six_channels_rgb_then_ela_normalised() -> None:

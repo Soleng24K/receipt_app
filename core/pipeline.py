@@ -1,9 +1,11 @@
 """Check one receipt from start to end. The Verify page calls verify_receipt().
 
 1. OCR finds the layout and the fields             (core.ocr)
-2. ELA on the full image, then 6-channel crops       (core.preprocess)
-3. The model scores each field                       (core.detector)
+2. ELA on the full image, then crops of the scored fields (core.preprocess)
+3. The two models score each field (average)       (core.detector)
 4. Look for an earlier check, then save this one     (core.db)
+
+Only config.SCORED_FIELDS are scored. Other fields (the transaction ID) are read but not scored.
 
 The OCR reader and the scoring function are passed in, so tests can use stand-ins and the page
 can cache the real ones. draw_field_boxes() makes the receipt preview.
@@ -34,8 +36,8 @@ class FieldResult:
     name: str
     label: str
     text: str
-    box: Box
-    score: float
+    box: Box             # OCR box of the value
+    score: float | None  # None for a field that is read but not scored
 
 
 @dataclass(frozen=True)
@@ -50,9 +52,14 @@ class CheckResult:
     duplicate: db.Duplicate | None
 
     @property
+    def scored(self) -> list[FieldResult]:
+        """Fields the model scored."""
+        return [f for f in self.fields if f.score is not None]
+
+    @property
     def flagged(self) -> list[FieldResult]:
         """Fields at or above the receipt cut-off (the ones that make it EDITED)."""
-        return [f for f in self.fields if f.score >= self.receipt_cutoff]
+        return [f for f in self.scored if f.score >= self.receipt_cutoff]
 
     def field(self, name: str) -> FieldResult | None:
         return next((f for f in self.fields if f.name == name), None)
@@ -93,15 +100,16 @@ def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: 
                            "Upload a clear screenshot of the whole receipt.")
     layout = ocr.detect_layout(items)
     fields = ocr.find_fields(items)
-    if not fields:
-        raise ReceiptError("The app could not find the receipt details (amount, date, "
-                           "transaction ID). Make sure this is a full screenshot from ABA, "
-                           "ACLEDA or WING.")
+    to_score = {name: f.box for name, f in fields.items() if name in config.SCORED_FIELDS}
+    if not to_score:
+        raise ReceiptError("The app could not find the amount, date or account numbers on this "
+                           "receipt. Make sure this is a full screenshot from ABA, ACLEDA or WING.")
     count = f"{len(fields)} field{'s' if len(fields) != 1 else ''}"
     step(f"Found the {layout} layout and {count}" if layout else f"Found {count} (layout not recognised)")
 
-    inputs = preprocess.prepare_fields(image, {name: f.box for name, f in fields.items()})
-    step(f"Scoring {count} with the model")
+    inputs = preprocess.prepare_fields(image, to_score)
+    n = len(inputs)
+    step(f"Scoring {n} field{'s' if n != 1 else ''} with the two models")
     scores = scorer(inputs)
     result = detector.decide(scores, receipt_cutoff)
 
@@ -116,7 +124,7 @@ def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: 
     return CheckResult(
         check_id=check_id,
         layout=layout,
-        fields=[FieldResult(name, config.FIELDS[name], f.text, f.box, scores[name])
+        fields=[FieldResult(name, config.FIELDS[name], f.text, f.box, scores.get(name))
                 for name, f in fields.items()],
         result=result,
         max_score=max(scores.values()),
@@ -134,18 +142,20 @@ def _font(size: int) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
 
 
 def draw_field_boxes(image: Image.Image, fields: list[FieldResult], cutoff: float) -> Image.Image:
-    """Copy of the receipt with the area the model read for each field outlined.
+    """Copy of the receipt with the area the model read for each scored field outlined.
 
     Fields at or above the cut-off get a red box and a score tag; the others a thin green box.
     """
-    out = preprocess.to_rgb(image).copy()
+    rgb = preprocess.to_rgb(image)
+    scored = [f for f in fields if f.score is not None]
+    areas = [preprocess.crop_box(rgb, f.box) for f in scored]  # from the clean image, before drawing
+    out = rgb.copy()
     draw = ImageDraw.Draw(out)
     line = max(2, round(out.width / 360))
     font = _font(max(12, round(out.width / 30)))
-    for f in fields:
+    for f, (x0, y0, x1, y1) in zip(scored, areas):
         flagged = f.score >= cutoff
         colour = config.BOX_FLAG_RGB if flagged else config.BOX_OK_RGB
-        x0, y0, x1, y1 = preprocess.padded_box(f.box, out.size)
         draw.rectangle((x0, y0, x1, y1), outline=colour, width=line * (2 if flagged else 1))
         if not flagged:
             continue
