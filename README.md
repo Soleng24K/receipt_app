@@ -44,11 +44,15 @@ Receipt screenshot
    │
    ├─► ELA image (re-save as JPEG, measure the difference)
    │
-   ├─► crop each field from RGB + ELA ─► 6-channel input (128 × 512)
+   ├─► tighten each field box to the text, crop it from RGB + ELA (128 × 512)
    │
-   └─► EfficientNet-B0 ─► probability "edited" per field
-            └─► any field above the cut-off? ─► EDITED, otherwise GENUINE
+   └─► two EfficientNet-B0 models: RGB + ELA (6 channels) and RGB only (3 channels)
+            └─► field score = average of the two
+                     └─► highest field score ≥ 0.70? ─► EDITED, otherwise GENUINE
 ```
+
+The model scores the amount, second amount, date and the two account numbers. The transaction ID
+is read for the used-before warning but not scored. The 0.70 cut-off was chosen on 28 real receipts.
 
 The model was trained only on **synthetic receipts** (fictional banks, fake data) with four kinds of
 edits: retype, font shift, splice and copy-move. See `model/MODEL_CARD.md`.
@@ -68,10 +72,11 @@ receipt_app/
 │   ├── ocr.py              # find and read fields
 │   └── db.py               # SQLite: save checks, find duplicates
 ├── model/
-│   ├── best.pt             # trained weights (copy from Google Drive)
-│   ├── metrics.json        # results of the training run (copy from Drive)
-│   ├── cutoff_table.csv    # cut-off trade-off table (copy from Drive)
-│   └── MODEL_CARD.md       # what the model is, how it was trained, limits
+│   ├── both.pt             # RGB + ELA model (copy from Google Drive, runs_v4/both/best.pt)
+│   ├── rgb.pt              # RGB-only model (copy from Google Drive, runs_v4/rgb/best.pt)
+│   ├── metrics.json        # optional: test results for the Model page
+│   ├── cutoff_table.csv    # optional: cut-off trade-off table for the Model page
+│   └── MODEL_CARD.md       # what the models are, how they were trained, limits
 ├── data/
 │   ├── demo/               # synthetic demo receipts ONLY (no real data)
 │   └── receipts.db         # created by the app at runtime (not in git)
@@ -98,14 +103,18 @@ receipt_app/
    ```
 2. **Install the packages:**
    ```bash
-   pip install -r requirements.txt
+   python -m pip install -r requirements.txt
    ```
-3. **Copy the model files** from Google Drive (`MyDrive/receipt_project/runs_final/both/`) into `model/`:
-   `best.pt`, `metrics.json`, `cutoff_table.csv`.
+3. **Copy the two model files** from Google Drive (`MyDrive/receipt_project/runs_v4/`) into `model/`
+   and rename them: `both/best.pt` → `model/both.pt`, `rgb/best.pt` → `model/rgb.pt`
+   (details in `model/README.md`).
 4. **Run the app:**
    ```bash
-   streamlit run app.py
+   python -m streamlit run app.py
    ```
+
+Use `python -m pip` and `python -m streamlit`, not `pip` / `streamlit` on their own: on some Windows
+PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
 
 ## Team and responsibilities
 
@@ -170,7 +179,7 @@ receipt_app/
 
 | Part | Status |
 |---|---|
-| Model training | In progress (v3); copy the files into `model/` when done |
-| OCR / field reading | First version; tune labels on the demo receipts |
+| Model | v4 (two models, cut-off 0.70); app updated, copy `both.pt` and `rgb.pt` into `model/` |
+| OCR / field reading | Reads all six synthetic templates, including ACLEDA in Khmer |
 | Database | Done (history, used-before warning) |
 | Streamlit pages | Done (Verify, History, Model) |

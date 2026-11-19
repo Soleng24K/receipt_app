@@ -21,7 +21,8 @@ def app_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "receipts.db")
     monkeypatch.setattr(config, "METRICS_PATH", tmp_path / "metrics.json")
     monkeypatch.setattr(config, "CUTOFF_TABLE_PATH", tmp_path / "cutoff_table.csv")
-    monkeypatch.setattr(config, "WEIGHTS_PATH", tmp_path / "best.pt")
+    monkeypatch.setattr(config, "BOTH_WEIGHTS_PATH", tmp_path / "both.pt")
+    monkeypatch.setattr(config, "RGB_WEIGHTS_PATH", tmp_path / "rgb.pt")
     monkeypatch.setattr(config, "DEMO_DIR", tmp_path / "demo")
     return tmp_path
 

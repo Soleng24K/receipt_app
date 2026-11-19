@@ -12,9 +12,9 @@ and flags duplicates. University class project (M1), deadline around 20 December
 ## Commands
 
 ```bash
-pip install -r requirements.txt     # install
-streamlit run app.py                # run the app
-python -m pytest tests              # run the checks
+python -m pip install -r requirements.txt   # install
+python -m streamlit run app.py              # run the app
+python -m pytest tests                      # run the checks
 ```
 
 ## Architecture
@@ -23,26 +23,35 @@ python -m pytest tests              # run the checks
   file name, so keep the number prefixes (`1_History.py`, `2_Model.py`).
 - **All logic lives in `core/`.** Pages only build the UI and call `core/`.
   `core/` must not import `streamlit`, so it can be tested without the app.
-- Load the model once with `@st.cache_resource`; keep results across reruns in `st.session_state`.
+- Load the models once with `@st.cache_resource`; keep results across reruns in `st.session_state`.
 - Paths and constants live in `core/config.py` only. Do not hard-code them elsewhere.
 
 ## CRITICAL: preprocessing must match training exactly
 
-The model was trained with these settings (see the training code, `make_dataset.py` and `common.py`).
-If the app prepares images differently, the model gives wrong answers **without any error**.
+Model **v4** was trained with these settings (training code: `make_dataset.py`).
+If the app prepares images differently, the models give wrong answers **without any error**.
 
 | Setting | Value |
 |---|---|
 | ELA | re-save as JPEG at **quality 90**, absolute difference, multiply by **20**, clip to 0–255 |
 | ELA is computed on | the **full** image, **before** cropping |
-| Field crop | field box + 10 px padding (scaled to image width / 1200) |
-| Crop size | **128 high × 512 wide**, keep aspect ratio, pad the rest (RGB: the crop's corner colour, ELA: black) |
-| Input | 6 channels: RGB (3) then ELA (3), each normalised with ImageNet mean/std |
-| Model | torchvision EfficientNet-B0, first conv changed to 6 channels, one output (sigmoid = P(edited)) |
-| Receipt result | EDITED if the highest field probability ≥ the receipt cut-off |
+| Field box | OCR box **tightened to the ink** (`ink_box`: look 4 px around it; ink = differs > 40 from the median of the border pixels) |
+| Padding | 10 px × (image width / 1200), **not rounded**, clamped to the image; same box cut from RGB and ELA |
+| Crop size | `fit()`: **128 high × 512 wide**, scale = min(128/h, 512/w), sizes cut with `int()`, Pillow bilinear, pasted at the **left edge, centred vertically**; fill: RGB = crop pixel (1, 1), ELA = black |
+| Input | RGB (3) then ELA (3), each normalised with ImageNet mean/std |
+| Models | two torchvision EfficientNet-B0, Dropout + Linear(1) head: `model/both.pt` (6 channels, new first conv) and `model/rgb.pt` (3 channels, original first conv; gets the RGB channels only) |
+| Field score | (sigmoid(both) + sigmoid(rgb)) / 2 |
+| Receipt result | EDITED if the highest field score ≥ `config.RECEIPT_CUTOFF` (**0.70**) |
 
-The cut-offs come from `model/metrics.json` (`field_level.threshold`, `receipt_level.threshold`).
-Never hard-code them; read them from that file. Any change to these settings needs a retrained model.
+`ink_box()` and `fit()` in `core/preprocess.py` are copies of the training code, and
+`tests/test_preprocess.py` checks the app's crops against that code pixel by pixel. Any change to
+these settings needs a retrained model.
+
+The receipt cut-off is `RECEIPT_CUTOFF = 0.70` in `core/config.py`, chosen on 28 real receipts.
+**Do not** use the cut-offs in `model/metrics.json` for the decision: they were chosen on synthetic
+data. Only `config.SCORED_FIELDS` are scored (amount, amount2, date, from_account, to_account, the
+fields used on those 28 receipts); scoring more fields would raise false alarms. The transaction ID
+is read for the used-before check but not scored.
 
 ## Database (SQLite, `data/receipts.db`)
 
@@ -74,13 +83,12 @@ Create the table automatically on first run. Use parameterised queries only.
 
 ## Current status
 
-- Model: training the final version (v3) in Colab; files will be copied into `model/`
-  (expected formats in `model/README.md`).
-- First full version of OCR, preprocessing, detector, database and all three pages is on
-  `feature/streamlit-app` (shared look in `ui.py`, end-to-end check in `core/pipeline.py`).
-- Still to do:
-  - confirm `CROP_RESAMPLE` and `CROP_ALIGN` in `core/config.py` against `common.py`;
-  - tune `FIELD_LABELS` and `LAYOUT_KEYWORDS` on the synthetic demo receipts and add the
-    templates' fictional bank names;
-  - put synthetic demo receipts in `data/demo/`.
+- Model: v4 (two models, averaged). The app code is updated for v4 on `feature/add-model`;
+  `model/both.pt` and `model/rgb.pt` are in place (copied from Google Drive `runs_v4/`).
+- The app (OCR, preprocessing, detector, database, three pages) is on `main`
+  (shared look in `ui.py`, end-to-end check in `core/pipeline.py`).
+- Field finding reads all six v4 templates (`tests/ocr_samples/` holds EasyOCR output for each).
+  Layouts are recognised by label words, because the bank names on synthetic receipts are random.
+  ACLEDA receipts in Khmer are read by row order (`KHMER_ACLEDA_ROWS`): EasyOCR cannot read Khmer.
+- Synthetic demo receipts are in `data/demo/`.
 - Decisions so far are recorded in `docs/decisions.md`. Add new ones there.

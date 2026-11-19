@@ -2,6 +2,7 @@
 
 Feature 5: show the model results (model/metrics.json) and the cut-off trade-off
 (model/cutoff_table.csv), plus a short note on how it works and its limitations.
+Both files are optional. The cut-off in use is always config.RECEIPT_CUTOFF.
 Owner: Thy Sovanrina.
 """
 
@@ -12,7 +13,7 @@ import pandas as pd
 import streamlit as st
 
 import ui
-from core import metrics
+from core import config, metrics
 
 ui.setup_page("Model")
 
@@ -77,13 +78,14 @@ def trade_off_chart(table: pd.DataFrame, cut: float, recall: float, false_alarm:
 STEPS_HTML = """
 <ol class="ui-steps">
   <li><div><strong>Find the fields.</strong> OCR works out the bank layout and finds the box and text of
-    each field: amount, transaction ID, date, receiver, account and reference.</div></li>
+    each field: amount, second amount, date, from account, to account and transaction ID.</div></li>
   <li><div><strong>Make the ELA image.</strong> The full screenshot is saved again as JPEG at quality 90.
     The difference, multiplied by 20, shows where the compression does not match the rest.</div></li>
-  <li><div><strong>Crop each field.</strong> The field box plus 10 px padding is cut from both the
-    screenshot and the ELA image and fitted into 128 × 512 pixels.</div></li>
-  <li><div><strong>Score each field.</strong> EfficientNet-B0 reads the 6 channels (RGB + ELA) and gives
-    the chance, from 0 to 1, that the field was edited.</div></li>
+  <li><div><strong>Crop each field.</strong> The OCR box is tightened to the text, padded by 10 px, cut
+    from both the screenshot and the ELA image, and fitted into 128 × 512 pixels.</div></li>
+  <li><div><strong>Score each field.</strong> Two EfficientNet-B0 models each give the chance, from 0 to 1,
+    that the field was edited: one reads the screenshot and the ELA image (6 channels), the other the
+    screenshot only. The field score is their average. The transaction ID is not scored.</div></li>
   <li><div><strong>Decide.</strong> If the highest field score reaches the cut-off, the receipt is Edited.
     Otherwise it is Genuine.</div></li>
 </ol>"""
@@ -94,7 +96,7 @@ DATA_HTML = """
   <dt>Field crops</dt><dd>50,854 <span>(4,740 edited, 46,114 genuine)</span></dd>
   <dt>Kinds of edit</dt><dd>Retype, font shift, splice, copy-move</dd>
   <dt>Split</dt><dd>70 / 15 / 15 by receipt</dd>
-  <dt>Layouts</dt><dd>ABA, ACLEDA, WING</dd>
+  <dt>Layouts</dt><dd>ABA, ACLEDA, WING <span>(6 synthetic templates)</span></dd>
 </dl>"""
 
 LIMITS_HTML = """
@@ -112,10 +114,10 @@ st.title("Model")
 ui.lead("How well the edit detector works on test receipts, and how the cut-off balances catching "
         "fakes against false alarms.")
 
-cutoffs = None
+CUT = config.RECEIPT_CUTOFF
+
 try:
     results = metrics.load_metrics()
-    cutoffs = metrics.get_cutoffs(results)
 except metrics.MetricsError as err:
     ui.render(ui.alert("info", f"<strong>No test results yet.</strong> {ui.code_spans(str(err))}"))
 else:
@@ -127,15 +129,14 @@ else:
         ("ROC-AUC, receipts", num(receipt["roc_auc"]), "1.0 is perfect, 0.5 is guessing"),
         ("ROC-AUC, fields", num(field["roc_auc"]), "Each field scored on its own"),
     ]))
-    ui.caption(f"Cut-offs in use: receipt {cutoffs.receipt:.2f}, field {cutoffs.field:.2f} "
-               "(from model/metrics.json).")
+    ui.caption("Figures from model/metrics.json.")
+ui.caption(f"Cut-off in use: {CUT:.2f}, chosen by testing on 28 real receipts.")
 
 ui.render('<hr class="ui-rule">')
 st.subheader("Cut-off trade-off")
 ui.render('<p class="ui-lead" style="margin-top:0">A receipt is marked Edited when its highest field '
           'score reaches the cut-off. A lower cut-off catches more edited receipts but also flags more '
-          'genuine ones. We chose the cut-off that catches about 85% of edited receipts on the '
-          'validation set.</p>')
+          f'genuine ones. We chose {CUT:.2f} by testing on 28 real receipts.</p>')
 
 try:
     table = metrics.load_cutoff_table()
@@ -143,7 +144,7 @@ except metrics.MetricsError as err:
     ui.render(ui.alert("info", f"<strong>No trade-off table yet.</strong> {ui.code_spans(str(err))}"))
 else:
     low, high = float(table["cutoff"].min()), float(table["cutoff"].max())
-    chosen = round(min(max(cutoffs.receipt, low), high), 2) if cutoffs else round((low + high) / 2, 2)
+    chosen = round(min(max(CUT, low), high), 2)
     st.session_state.setdefault("cut", chosen)
 
     def reset_cut() -> None:
@@ -155,7 +156,7 @@ else:
     flagged, missed = round(false_alarm * 100), 100 - round(recall * 100)
     sentence = (f"Out of 100 genuine receipts, {'about ' + str(flagged) if flagged else 'almost none'} "
                 f"would be flagged for a second look. Out of 100 edited receipts, about {missed} would get through.")
-    is_chosen = cutoffs is not None and abs(cut - chosen) < 0.005
+    is_chosen = abs(cut - chosen) < 0.005
     ui.render(f"""
         <div class="ui-readout">
           <div class="ui-ro"><span class="v"><i class="ui-key k1"></i>{recall:.0%}</span>
@@ -165,7 +166,7 @@ else:
           <div class="ui-ro-side">{ui.esc(sentence)}
             {"<br>" + ui.chip("primary", "Chosen cut-off") if is_chosen else ""}</div>
         </div>""")
-    if cutoffs is not None and not is_chosen:
+    if not is_chosen:
         st.button(f"Back to the chosen cut-off ({chosen:.2f})", on_click=reset_cut)
     ui.render(f'<div class="ui-legend"><span><i class="ui-key k1"></i>{CAUGHT} (recall)</span>'
               f'<span><i class="ui-key k2"></i>{FLAGGED} (false alarms)</span></div>')
@@ -184,8 +185,7 @@ else:
             FLAGGED: st.column_config.NumberColumn(format="%.1f%%"),
             "Precision": st.column_config.NumberColumn(format="%.1f%%"),
         })
-    ui.caption("Moving the slider only explores the trade-off. The Verify page always uses the cut-off "
-               "saved in model/metrics.json.")
+    ui.caption(f"Moving the slider only explores the trade-off. The Verify page always uses {CUT:.2f}.")
 
 ui.render('<hr class="ui-rule">')
 st.subheader("How it works")
