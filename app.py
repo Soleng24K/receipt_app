@@ -13,14 +13,14 @@ from typing import Any
 import streamlit as st
 
 import ui
-from core import config, db, detector, metrics, ocr, pipeline
+from core import config, db, detector, ocr, pipeline
 
 ui.setup_page("Verify")
 
 
-@st.cache_resource(show_spinner="Loading the model…")
-def get_model() -> Any:
-    return detector.load_model()
+@st.cache_resource(show_spinner="Loading the models…")
+def get_models() -> detector.Models:
+    return detector.load_models()
 
 
 @st.cache_resource(show_spinner="Loading the text reader. The first time can take a minute…")
@@ -28,15 +28,9 @@ def get_reader() -> Any:
     return ocr.load_reader()
 
 
-def setup_problems() -> tuple[list[str], metrics.Cutoffs | None]:
-    """Everything that stops a check from running, plus the cut-offs when they can be read."""
-    problems = [p for p in (detector.model_problem(), ocr.ocr_problem()) if p]
-    cutoffs = None
-    try:
-        cutoffs = metrics.get_cutoffs(metrics.load_metrics())
-    except metrics.MetricsError as err:
-        problems.append(str(err))
-    return problems, cutoffs
+def setup_problems() -> list[str]:
+    """Everything that stops a check from running."""
+    return [p for p in (detector.model_problem(), ocr.ocr_problem()) if p]
 
 
 def when(moment: datetime) -> str:
@@ -64,7 +58,7 @@ def verdict_html(result: pipeline.CheckResult) -> str:
                 "Check this payment another way before you accept it.")
         return (f'<div class="ui-verdict bad" role="status">{ui.icon("alert")}<div>'
                 f'<span class="ui-eyebrow">Result</span><span class="ui-word">Edited</span><p>{body}</p></div></div>')
-    top = max(result.fields, key=lambda f: f.score)
+    top = max(result.scored, key=lambda f: f.score)
     body = (f"No field looks edited. The highest score is <b>{result.max_score:.2f}</b> "
             f"({ui.esc(ui.FIELD_IN_SENTENCE[top.name])}), below the cut-off of {cutoff}.")
     return (f'<div class="ui-verdict good" role="status">{ui.icon("check")}<div>'
@@ -98,7 +92,7 @@ def facts_html(result: pipeline.CheckResult) -> str:
 
 def scores_html(result: pipeline.CheckResult) -> str:
     rows = ""
-    for f in result.fields:
+    for f in result.scored:
         flag = f.score >= result.receipt_cutoff
         badge = ui.chip("bad", "Looks edited", "alert") if flag else ""
         row_class = ' class="flag"' if flag else ""
@@ -133,15 +127,15 @@ def status_label(result: pipeline.CheckResult) -> str:
     return f"Check complete · {layout} · {len(result.fields)} fields read"
 
 
-def run_check(data: bytes, cutoffs: metrics.Cutoffs) -> pipeline.CheckResult | str:
+def run_check(data: bytes) -> pipeline.CheckResult | str:
     """Run the full check inside a status box. Returns the result, or an error message."""
     with st.status("Checking receipt…", expanded=True) as status:
         try:
             reader = get_reader()
-            model = get_model()
+            models = get_models()
             result = pipeline.verify_receipt(
-                data, reader=reader, scorer=lambda inputs: detector.score_fields(model, inputs),
-                receipt_cutoff=cutoffs.receipt, on_step=status.write)
+                data, reader=reader, scorer=lambda inputs: detector.score_fields(models, inputs),
+                receipt_cutoff=config.RECEIPT_CUTOFF, on_step=status.write)
         except (pipeline.ReceiptError, detector.ModelError) as err:
             status.update(label="Could not check this receipt", state="error", expanded=False)
             return str(err)
@@ -193,7 +187,7 @@ elif pick:
 else:
     data = None
 
-problems, cutoffs = setup_problems()
+problems = setup_problems()
 
 if data is None:
     if problems:
@@ -206,7 +200,7 @@ if len(data) > config.MAX_UPLOAD_MB * 1024 * 1024:
     ui.render(ui.alert("bad", f"<strong>This file is too large.</strong> The limit is {config.MAX_UPLOAD_MB} MB."))
     st.stop()
 
-if problems or cutoffs is None:
+if problems:
     left, right = st.columns([1, 1.7], gap="large")
     with left:
         st.image(data, width="stretch")
@@ -216,7 +210,7 @@ if problems or cutoffs is None:
 
 outcome = st.session_state["checks"].get(run_key)
 if outcome is None:
-    outcome = run_check(data, cutoffs)
+    outcome = run_check(data)
     st.session_state["checks"][run_key] = outcome
 elif isinstance(outcome, str):
     st.status("Could not check this receipt", state="error", expanded=False)
@@ -259,8 +253,10 @@ with right:
     st.page_link("pages/1_History.py", label="Open History", icon=":material/history:")
     with st.expander("How to read this result"):
         st.markdown(
-            "Each score is the model's estimate, from 0 to 1, that a field was edited. The receipt is "
-            "marked **Edited** when its highest field score reaches the cut-off.\n\n"
+            "Each score, from 0 to 1, is how likely a field is to be edited: the average of two "
+            "models, one that looks at the image and one that also looks at compression traces. "
+            "The receipt is marked **Edited** when its highest field score reaches the cut-off. "
+            "The transaction ID is read for the used-before check but not scored.\n\n"
             "A **Genuine** result does not prove that the money arrived. A receipt made from scratch, "
             "or a real receipt sent twice, has no editing marks. When in doubt, check the payment "
             "notifications in your bank app.")

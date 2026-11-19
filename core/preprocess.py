@@ -1,12 +1,16 @@
-"""ELA image and field cropping, the same way as in training.
+"""ELA image and field cropping, the same way as in training (model v4).
 
 - ela_image(image) -> ELA computed on the FULL image
-- crop_field(image, ela, box) -> RGB and ELA crops resized to 128 x 512 without stretching
+- ink_box(image, box) -> the OCR box tightened to the text (OCR boxes are loose)
+- crop_box(image, box) -> the area cut out for the model: ink box + padding, inside the image
+- fit(crop, fill) -> crop resized to 128 x 512 without stretching (same as make_dataset.py)
+- crop_field(image, ela, box) -> RGB and ELA crops, each fitted to 128 x 512
 - to_input(rgb_crop, ela_crop) -> 6-channel normalised input (numpy, so no torch is needed here)
 - prepare_fields(image, boxes) -> model input for every field box
 Owner: Thy Sovanrina.
 
-Every setting comes from core/config.py and must match make_dataset.py / common.py.
+ink_box() and fit() are copies of the training code. tests/test_preprocess.py checks them
+against the original, so do not change them without retraining.
 """
 
 from __future__ import annotations
@@ -20,12 +24,6 @@ from core import config
 
 Box = tuple[int, int, int, int]  # x0, y0, x1, y1 in pixels, x1/y1 exclusive
 
-_RESAMPLE = {
-    "nearest": Image.Resampling.NEAREST,
-    "bilinear": Image.Resampling.BILINEAR,
-    "bicubic": Image.Resampling.BICUBIC,
-    "lanczos": Image.Resampling.LANCZOS,
-}
 _MEAN = np.array(config.IMAGENET_MEAN, dtype=np.float32).reshape(3, 1, 1)
 _STD = np.array(config.IMAGENET_STD, dtype=np.float32).reshape(3, 1, 1)
 
@@ -48,50 +46,70 @@ def ela_image(image: Image.Image, quality: int = config.ELA_QUALITY,
     return Image.fromarray(np.clip(diff, 0, 255).astype(np.uint8))
 
 
-def field_padding(image_width: int) -> int:
-    """Padding around a field box: 10 px at 1200 px wide, scaled to the image width."""
-    return round(config.FIELD_PAD_PX * image_width / config.PAD_REF_WIDTH)
+def ink_box(image: Image.Image, box: tuple, pad: int = config.INK_PAD_PX,
+            threshold: int = config.INK_THRESHOLD) -> tuple:
+    """Shrink a loose OCR box to the text inside it.
+
+    Looks `pad` px around the box; the background is the median of the border pixels, and ink is
+    any pixel that differs from it by more than `threshold`. Returns the box unchanged if there
+    is no ink or the area is too small.
+    """
+    x0, y0 = max(0, int(box[0]) - pad), max(0, int(box[1]) - pad)
+    x1, y1 = min(image.width, int(box[2]) + pad + 1), min(image.height, int(box[3]) + pad + 1)
+    if x1 - x0 < 2 or y1 - y0 < 2:
+        return box
+    a = np.asarray(image.crop((x0, y0, x1, y1)).convert("L")).astype(np.int16)
+    edge = np.concatenate([a[0], a[-1], a[:, 0], a[:, -1]])
+    background = np.median(edge)
+    ys, xs = np.where(np.abs(a - background) > threshold)
+    if len(xs) == 0:
+        return box
+    return (x0 + int(xs.min()), y0 + int(ys.min()), x0 + int(xs.max()) + 1, y0 + int(ys.max()) + 1)
 
 
-def padded_box(box: Box, image_size: tuple[int, int]) -> Box:
-    """Grow a field box by the padding and keep it inside the image."""
+def field_padding(image_width: int) -> float:
+    """Padding around a field box: 10 px at 1200 px wide, scaled to the image width (not rounded)."""
+    return config.FIELD_PAD_PX * (image_width / config.PAD_REF_WIDTH)
+
+
+def padded_box(box: tuple, image_size: tuple[int, int]) -> tuple[float, float, float, float]:
+    """Grow a box by the padding and keep it inside the image."""
     width, height = image_size
     pad = field_padding(width)
     x0, y0, x1, y1 = box
     return max(0, x0 - pad), max(0, y0 - pad), min(width, x1 + pad), min(height, y1 + pad)
 
 
-def fit_crop(crop: Image.Image, fill: tuple[int, int, int]) -> Image.Image:
-    """Resize a crop to fit 128 x 512 without stretching, and pad the rest with `fill`."""
-    w, h = crop.size
-    scale = min(config.CROP_W / w, config.CROP_H / h)
-    new_w = min(config.CROP_W, max(1, round(w * scale)))
-    new_h = min(config.CROP_H, max(1, round(h * scale)))
-    resized = crop.resize((new_w, new_h), _RESAMPLE[config.CROP_RESAMPLE])
+def crop_box(image: Image.Image, box: tuple) -> Box:
+    """The area cut out for the model: ink box + padding, rounded the way Pillow's crop() rounds."""
+    x0, y0, x1, y1 = padded_box(ink_box(image, box), image.size)
+    return round(x0), round(y0), round(x1), round(y1)
+
+
+def fit(crop: Image.Image, fill: tuple[int, int, int]) -> Image.Image:
+    """Resize to fit 128 x 512 without stretching; paste at the left edge, centred vertically."""
+    s = min(config.CROP_H / crop.height, config.CROP_W / crop.width)
+    resized = crop.resize((max(1, int(crop.width * s)), max(1, int(crop.height * s))),
+                          Image.Resampling.BILINEAR)
     canvas = Image.new("RGB", (config.CROP_W, config.CROP_H), fill)
-    if config.CROP_ALIGN == "center":
-        offset = ((config.CROP_W - new_w) // 2, (config.CROP_H - new_h) // 2)
-    else:
-        offset = (0, 0)
-    canvas.paste(resized, offset)
+    canvas.paste(resized, (0, (config.CROP_H - resized.height) // 2))
     return canvas
 
 
-def crop_field(image: Image.Image, ela: Image.Image, box: Box) -> tuple[Image.Image, Image.Image]:
-    """Cut one field (box + padding) from the RGB and ELA images, each fitted to 128 x 512.
+def crop_field(image: Image.Image, ela: Image.Image, box: tuple) -> tuple[Image.Image, Image.Image]:
+    """Cut one field from the RGB and ELA images, each fitted to 128 x 512.
 
-    RGB padding uses the crop's top-left corner colour; ELA padding is black.
+    RGB padding uses the crop's pixel at (1, 1); ELA padding is black.
     """
     rgb = to_rgb(image)
     if rgb.size != ela.size:
         raise ValueError("The ELA image must be the same size as the receipt image.")
-    x0, y0, x1, y1 = padded_box(box, rgb.size)
-    if x1 <= x0 or y1 <= y0:
+    area = crop_box(rgb, box)
+    if area[2] <= area[0] or area[3] <= area[1]:
         raise ValueError(f"Field box {box} is empty or outside the image.")
-    rgb_crop = rgb.crop((x0, y0, x1, y1))
-    ela_crop = ela.crop((x0, y0, x1, y1))
-    corner = rgb_crop.getpixel((0, 0))
-    return fit_crop(rgb_crop, corner), fit_crop(ela_crop, (0, 0, 0))
+    rgb_crop, ela_crop = rgb.crop(area), ela.crop(area)
+    fill = rgb_crop.getpixel((min(1, rgb_crop.width - 1), min(1, rgb_crop.height - 1)))
+    return fit(rgb_crop, fill), fit(ela_crop, (0, 0, 0))
 
 
 def _normalise(img: Image.Image) -> np.ndarray:
@@ -100,7 +118,10 @@ def _normalise(img: Image.Image) -> np.ndarray:
 
 
 def to_input(rgb_crop: Image.Image, ela_crop: Image.Image) -> np.ndarray:
-    """Stack RGB then ELA into a 6 x 128 x 512 float32 array, ImageNet-normalised per channel."""
+    """Stack RGB then ELA into a 6 x 128 x 512 float32 array, ImageNet-normalised per channel.
+
+    The RGB + ELA model reads all 6 channels; the RGB-only model reads the first 3.
+    """
     return np.concatenate([_normalise(rgb_crop), _normalise(ela_crop)], axis=0).astype(np.float32)
 
 

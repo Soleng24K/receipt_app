@@ -10,17 +10,9 @@ import pandas as pd
 import streamlit as st
 
 import ui
-from core import config, db, metrics
+from core import config, db
 
 ui.setup_page("History")
-
-
-def current_cutoff() -> float | None:
-    """Receipt cut-off for the bars, if metrics.json is available."""
-    try:
-        return metrics.get_cutoffs(metrics.load_metrics()).receipt
-    except metrics.MetricsError:
-        return None
 
 
 def row_html(check: db.Check, cutoff: float | None) -> str:
@@ -34,10 +26,12 @@ def row_html(check: db.Check, cutoff: float | None) -> str:
         f'<span class="r">{ui.esc(check.amount or "—")}</span>'
         f'<span>{ui.result_chip(check.result)}</span>'
         f'<span class="r">{check.max_score:.2f}</span><span>{used}</span></summary>')
+    order = [n for n in config.FIELDS if n in check.field_scores]
+    order += [n for n in check.field_scores if n not in config.FIELDS]  # from an older version
     mini = "".join(
-        f'<span>{ui.esc(label)}</span>{ui.meter(check.field_scores[name], cutoff)}'
+        f'<span>{ui.esc(config.FIELDS.get(name, name))}</span>{ui.meter(check.field_scores[name], cutoff)}'
         f'<span class="ui-num">{check.field_scores[name]:.2f}</span>'
-        for name, label in config.FIELDS.items() if name in check.field_scores)
+        for name in order)
     sha = check.image_sha256
     repeat = (f'<div><span class="k">Used before</span>Same receipt as check #{check.duplicate_of}</div>'
               if check.duplicate_of else "")
@@ -110,7 +104,7 @@ if not checks:
     st.stop()
 
 shown = checks[:config.HISTORY_MAX_ROWS]
-ui.render(table_html(shown, current_cutoff()))
+ui.render(table_html(shown, config.RECEIPT_CUTOFF))
 if len(checks) > len(shown):
     ui.caption(f"Showing the newest {len(shown)} of {len(checks)} checks. Use the filters to find older ones.")
 st.download_button("Download as CSV", to_csv(checks), file_name="receipt-checks.csv", mime="text/csv",
