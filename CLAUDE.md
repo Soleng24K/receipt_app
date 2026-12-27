@@ -85,8 +85,10 @@ Create the table automatically on first run. Use parameterised queries only.
 
 ## Current status
 
-- Model: v5 (one RGB model). The app code is updated for v5 on `feature/model-v5`; `model/rgb.pt` is
-  in place (copied from Google Drive `runs_v5/rgb_aug/`). The final test on set 2 is still to do.
+- Model: v5 (one RGB model), on `main` and `develop`; `model/rgb.pt` is in place (copied from Google
+  Drive `runs_v5/rgb_aug/`). Final test on set 2: 37 of 37 edited receipts caught, 1 of 18 real ones
+  flagged (in the app, with OCR boxes: 34 and 2), but only 1 of 10 WING edits in pictures 900 px wide
+  (see `model/MODEL_CARD.md`). Set 2 is used now: a new model needs new test receipts.
 - The app (OCR, preprocessing, detector, database, three pages) is on `main`
   (shared look in `ui.py`, end-to-end check in `core/pipeline.py`).
 - Field finding reads all six v4 templates (`tests/ocr_samples/` holds EasyOCR output for each).

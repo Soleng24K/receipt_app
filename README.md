@@ -72,8 +72,8 @@ receipt_app/
 │   └── db.py               # SQLite: save checks, find duplicates
 ├── model/
 │   ├── rgb.pt              # the trained model (copy from Google Drive, runs_v5/rgb_aug/best.pt)
-│   ├── metrics.json        # optional: test results for the Model page
-│   ├── cutoff_table.csv    # optional: cut-off trade-off table for the Model page
+│   ├── metrics.json        # final test results for the Model page (optional)
+│   ├── cutoff_table.csv    # cut-off trade-off table for the Model page (optional)
 │   └── MODEL_CARD.md       # what the model is, how it was trained, limits
 ├── data/
 │   ├── demo/               # synthetic demo receipts ONLY (no real data)
@@ -171,6 +171,8 @@ PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
   has no edit traces; the duplicate warning covers the second case.
 - A perfect edit (same font, colour and sharpness as the original) cannot be detected.
 - Names are not checked, because the app does not read them.
+- Most WING edits are missed when the picture was made smaller (1 of 10 caught at 900 px wide). Check
+  the original screenshot.
 - All real receipts used for training and checking came from our own team, so accuracy on other
   people's receipts may be lower.
 - Supports the three receipt layouts we collected (ABA, ACLEDA, WING). If a bank changes its font,
@@ -180,7 +182,7 @@ PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
 
 | Part | Status |
 |---|---|
-| Model | v5 (one model, `rgb.pt`, cut-off 0.36); final test on set 2 still to do |
+| Model | v5 (one model, `rgb.pt`, cut-off 0.36). Final test: 37 of 37 edited receipts caught, 1 of 18 real ones flagged (in the app: 34 of 37 and 2 of 18); weak on small WING pictures (see `model/MODEL_CARD.md`) |
 | OCR / field reading | Reads all six synthetic templates, including ACLEDA in Khmer |
 | Database | Done (history, used-before warning) |
 | Streamlit pages | Done (Verify, History, Model) |

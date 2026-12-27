@@ -31,6 +31,10 @@ def num(value: float | None) -> str:
     return "—" if value is None else f"{value:.3f}"
 
 
+def about(count: int) -> str:
+    return f"about {count}" if count else "almost none"
+
+
 def trade_off_chart(table: pd.DataFrame, cut: float, recall: float, false_alarm: float) -> alt.LayerChart:
     long = table.melt(id_vars="cutoff", value_vars=["recall", "false_alarm_rate"],
                       var_name="series", value_name="rate")
@@ -105,7 +109,7 @@ LIMITS_HTML = """
     covers the second case.</li>
   <li>Works only for the three layouts it was trained on. If a bank changes its font, the model needs
     new training.</li>
-  <li>A screenshot forwarded many times loses some of its editing traces.</li>
+  <li>A shrunk or forwarded screenshot loses editing traces, most of all on WING receipts.</li>
 </ul>"""
 
 
@@ -128,7 +132,10 @@ else:
         ("ROC-AUC, receipts", num(receipt["roc_auc"]), "1.0 is perfect, 0.5 is guessing"),
         ("ROC-AUC, fields", num(field["roc_auc"]), "Each field scored on its own"),
     ]))
-    ui.caption("Figures from model/metrics.json.")
+    for note in results.get("notes", []):
+        ui.caption(note)
+    if results.get("weak_point"):
+        ui.render(ui.alert("warn", f"<strong>Weak point.</strong> {ui.esc(results['weak_point'])}"))
 ui.caption(f"Cut-off in use: {CUT:.2f}, chosen on 9 real and 12 hand-edited receipts.")
 
 ui.render('<hr class="ui-rule">')
@@ -153,8 +160,8 @@ else:
                     key="cut", format="%.2f")
     recall, false_alarm = metrics.rates_at(table, cut)
     flagged, missed = round(false_alarm * 100), 100 - round(recall * 100)
-    sentence = (f"Out of 100 genuine receipts, {'about ' + str(flagged) if flagged else 'almost none'} "
-                f"would be flagged for a second look. Out of 100 edited receipts, about {missed} would get through.")
+    sentence = (f"On receipts like the ones in our test: out of 100 genuine ones, {about(flagged)} would be "
+                f"flagged for a second look. Out of 100 edited ones, {about(missed)} would get through.")
     is_chosen = abs(cut - chosen) < 0.005
     ui.render(f"""
         <div class="ui-readout">
