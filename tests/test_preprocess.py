@@ -1,4 +1,4 @@
-"""ELA and crops must match the v4 training code exactly (see CLAUDE.md)."""
+"""ELA and crops must match the v5 training code exactly (see CLAUDE.md)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,9 @@ from PIL import Image, ImageDraw, ImageFont
 from core import config, preprocess
 
 
-# --- Copied from the v4 training code. Do not edit: the app must give the same pixels. ----------
+# --- Copied from the training code. Do not edit: the app must give the same pixels. --------------
+# train_fit() and train_crops() are fit() and cut(..., exact=True) from the v5 make_data.py.
+# train_ink_box() is from v4: it turns a loose OCR box into the tight kind of box v5 was trained on.
 
 def train_ink_box(img, b, pad=4):
     x0, y0 = max(0, int(b[0]) - pad), max(0, int(b[1]) - pad)
@@ -36,10 +38,11 @@ def train_fit(im, fill):
 
 
 def train_crops(img, ela, box):
-    """Steps 2-5 of the v4 notes: ink box, padding clamped to the image, crop RGB + ELA, fit()."""
+    """Ink box, then v5: padding, corners cut with int(), clamped to the image, crop RGB + ELA, fit()."""
     b = train_ink_box(img, box)
-    pad = 10 * (img.width / 1200)
-    area = (max(0, b[0] - pad), max(0, b[1] - pad), min(img.width, b[2] + pad), min(img.height, b[3] + pad))
+    pad = 10 * img.width / 1200
+    area = (max(0, int(b[0] - pad)), max(0, int(b[1] - pad)),
+            min(img.width, int(b[2] + pad)), min(img.height, int(b[3] + pad)))
     rgb_crop, ela_crop = img.crop(area), ela.crop(area)
     return train_fit(rgb_crop, rgb_crop.getpixel((1, 1))), train_fit(ela_crop, (0, 0, 0))
 

@@ -42,20 +42,19 @@ Receipt screenshot
    ├─► OCR finds and reads the fields (amount, date, transaction ID, …)
    │       └─► transaction ID + image fingerprint ─► SQLite ─► duplicate warning
    │
-   ├─► ELA image (re-save as JPEG, measure the difference)
+   ├─► tighten each field box to the text, crop it from the screenshot (128 × 512)
    │
-   ├─► tighten each field box to the text, crop it from RGB + ELA (128 × 512)
-   │
-   └─► two EfficientNet-B0 models: RGB + ELA (6 channels) and RGB only (3 channels)
-            └─► field score = average of the two
-                     └─► highest field score ≥ 0.70? ─► EDITED, otherwise GENUINE
+   └─► EfficientNet-B0 model ─► a score from 0 to 1 for each field
+            └─► highest field score ≥ 0.36? ─► EDITED, otherwise GENUINE
 ```
 
 The model scores the amount, second amount, date and the two account numbers. The transaction ID
-is read for the used-before warning but not scored. The 0.70 cut-off was chosen on 28 real receipts.
+is read for the used-before warning but not scored. The 0.36 cut-off was chosen on 9 real and 12
+hand-edited receipts.
 
-The model was trained only on **synthetic receipts** (fictional banks, fake data) with four kinds of
-edits: retype, font shift, splice and copy-move. See `model/MODEL_CARD.md`.
+The model (version 5) was trained on small pictures of **single values**: values from 29 real
+receipts of our own team, and random values typed in each bank's own font. The edits were made by
+hand and by code. See `model/MODEL_CARD.md`.
 
 ## Project structure
 
@@ -72,11 +71,10 @@ receipt_app/
 │   ├── ocr.py              # find and read fields
 │   └── db.py               # SQLite: save checks, find duplicates
 ├── model/
-│   ├── both.pt             # RGB + ELA model (copy from Google Drive, runs_v4/both/best.pt)
-│   ├── rgb.pt              # RGB-only model (copy from Google Drive, runs_v4/rgb/best.pt)
+│   ├── rgb.pt              # the trained model (copy from Google Drive, runs_v5/rgb_aug/best.pt)
 │   ├── metrics.json        # optional: test results for the Model page
 │   ├── cutoff_table.csv    # optional: cut-off trade-off table for the Model page
-│   └── MODEL_CARD.md       # what the models are, how they were trained, limits
+│   └── MODEL_CARD.md       # what the model is, how it was trained, limits
 ├── data/
 │   ├── demo/               # synthetic demo receipts ONLY (no real data)
 │   └── receipts.db         # created by the app at runtime (not in git)
@@ -105,8 +103,8 @@ receipt_app/
    ```bash
    python -m pip install -r requirements.txt
    ```
-3. **Copy the two model files** from Google Drive (`MyDrive/receipt_project/runs_v4/`) into `model/`
-   and rename them: `both/best.pt` → `model/both.pt`, `rgb/best.pt` → `model/rgb.pt`
+3. **Copy the model file** from Google Drive into `model/` and rename it:
+   `MyDrive/receipt_project/runs_v5/rgb_aug/best.pt` → `model/rgb.pt`
    (details in `model/README.md`).
 4. **Run the app:**
    ```bash
@@ -171,15 +169,18 @@ PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
 
 - Detects **edited** receipts only. A receipt made from scratch, or a real receipt sent twice,
   has no edit traces; the duplicate warning covers the second case.
-- Copy-move edits (a digit copied from the same image) are the hardest to detect.
-- Trained on synthetic receipts, so accuracy on real receipts may be lower.
-- Supports the three receipt layouts we collected (ABA, ACLEDA, WING).
+- A perfect edit (same font, colour and sharpness as the original) cannot be detected.
+- Names are not checked, because the app does not read them.
+- All real receipts used for training and checking came from our own team, so accuracy on other
+  people's receipts may be lower.
+- Supports the three receipt layouts we collected (ABA, ACLEDA, WING). If a bank changes its font,
+  the model needs new training.
 
 ## Status
 
 | Part | Status |
 |---|---|
-| Model | v4 (two models, cut-off 0.70); app updated, copy `both.pt` and `rgb.pt` into `model/` |
+| Model | v5 (one model, `rgb.pt`, cut-off 0.36); final test on set 2 still to do |
 | OCR / field reading | Reads all six synthetic templates, including ACLEDA in Khmer |
 | Database | Done (history, used-before warning) |
 | Streamlit pages | Done (Verify, History, Model) |

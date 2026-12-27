@@ -1,9 +1,9 @@
-"""Load the two trained models and score receipt fields (model v4).
+"""Load the trained model and score receipt fields (model v5).
 
-- model_problem() -> why the models cannot be used yet (missing package or weights), or None
+- model_problem() -> why the model cannot be used yet (missing package or weights), or None
 - build_model(in_ch) -> EfficientNet-B0 with `in_ch` input channels and one output
-- load_models() -> both.pt (RGB + ELA, 6 channels) and rgb.pt (RGB only, 3 channels)
-- score_fields(models, inputs) -> per field: the average of the two models' probabilities
+- load_model() -> rgb.pt (RGB only, 3 channels), ready to score
+- score_fields(model, inputs) -> per field: the probability that it was edited
 - decide(scores, receipt_cutoff) -> GENUINE / EDITED (cut-off: config.RECEIPT_CUTOFF)
 Owner: Thy Sovanrina.
 
@@ -14,7 +14,6 @@ without it.
 from __future__ import annotations
 
 import importlib.util
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -27,33 +26,23 @@ EDITED = "EDITED"
 
 
 class ModelError(Exception):
-    """The models cannot be loaded or used."""
+    """The model cannot be loaded or used."""
 
 
-@dataclass(frozen=True)
-class Models:
-    """The two v4 models. Their field scores are averaged."""
-    both: Any  # 6 channels: RGB + ELA
-    rgb: Any   # 3 channels: RGB only
-
-
-def model_problem(both_path: Path | None = None, rgb_path: Path | None = None) -> str | None:
-    """A plain-English reason the models cannot run yet, or None when they can."""
-    both_path = both_path or config.BOTH_WEIGHTS_PATH
-    rgb_path = rgb_path or config.RGB_WEIGHTS_PATH
+def model_problem(path: Path | None = None) -> str | None:
+    """A plain-English reason the model cannot run yet, or None when it can."""
+    path = path or config.RGB_WEIGHTS_PATH
     missing = [name for name in ("torch", "torchvision") if importlib.util.find_spec(name) is None]
     if missing:
         return (f"PyTorch is not installed ({', '.join(missing)} missing). "
                 "Run `python -m pip install -r requirements.txt`.")
-    sources = [(both_path, "runs_v4/both/best.pt"), (rgb_path, "runs_v4/rgb/best.pt")]
-    absent = [f"`{source}` as `{path.name}`" for path, source in sources if not path.exists()]
-    if absent:
-        return ("The model files are not in the model folder yet. Copy them from Google Drive: "
-                + " and ".join(absent) + ".")
+    if not path.exists():
+        return ("The model file is not in the model folder yet. Copy `runs_v5/rgb_aug/best.pt` "
+                f"from Google Drive as `{path.name}`.")
     return None
 
 
-def build_model(in_ch: int, dropout: float = 0.2) -> Any:
+def build_model(in_ch: int = 3, dropout: float = 0.2) -> Any:
     """EfficientNet-B0 as in training: a new first conv only when in_ch != 3, Dropout + Linear(1)."""
     import torch.nn as nn
     from torchvision.models import efficientnet_b0
@@ -80,51 +69,42 @@ def _state_dict(checkpoint: Any, name: str) -> dict[str, Any]:
     return {str(k).removeprefix("module."): v for k, v in checkpoint.items()}
 
 
-def load_model(path: Path, in_ch: int) -> Any:
-    """Build one network and load its trained weights. Runs on CPU."""
+def load_model(path: Path | None = None) -> Any:
+    """Build the RGB model and load its trained weights. Runs on CPU."""
+    path = path or config.RGB_WEIGHTS_PATH
+    problem = model_problem(path)
+    if problem:
+        raise ModelError(problem)
     import torch
 
     try:
         checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     except Exception as err:  # noqa: BLE001 - any load failure gets the same plain message
         raise ModelError(f"Could not read {path.name}: {err}") from err
-    model = build_model(in_ch)
+    model = build_model(3)
     try:
         model.load_state_dict(_state_dict(checkpoint, path.name))
     except RuntimeError as err:
-        raise ModelError(f"{path.name} does not match EfficientNet-B0 with {in_ch} input channels "
+        raise ModelError(f"{path.name} does not match EfficientNet-B0 with 3 input channels "
                          f"and one output. Details: {err}") from err
     model.eval()
     return model
 
 
-def load_models(both_path: Path | None = None, rgb_path: Path | None = None) -> Models:
-    """Load both.pt (6 channels) and rgb.pt (3 channels)."""
-    both_path = both_path or config.BOTH_WEIGHTS_PATH
-    rgb_path = rgb_path or config.RGB_WEIGHTS_PATH
-    problem = model_problem(both_path, rgb_path)
-    if problem:
-        raise ModelError(problem)
-    return Models(both=load_model(both_path, 6), rgb=load_model(rgb_path, 3))
+def score_fields(model: Any, inputs: dict[str, np.ndarray]) -> dict[str, float]:
+    """Per field: sigmoid(model(RGB crop)), the probability that the field was edited.
 
-
-def score_fields(models: Models, inputs: dict[str, np.ndarray]) -> dict[str, float]:
-    """Per field: (sigmoid(both(RGB + ELA)) + sigmoid(rgb(RGB))) / 2.
-
-    Each input is 6 x 128 x 512 (RGB then ELA); the RGB-only model gets the first 3 channels.
+    Each input is 6 x 128 x 512 (RGB then ELA). The v5 model reads the 3 RGB channels only.
     """
     import torch
 
     if not inputs:
         return {}
     names = list(inputs)
-    x6 = torch.from_numpy(np.stack([inputs[name] for name in names]).astype(np.float32))
-    x3 = x6[:, :3].contiguous()
+    x = torch.from_numpy(np.stack([inputs[name][:3] for name in names]).astype(np.float32))
     with torch.inference_mode():
-        p_both = torch.sigmoid(models.both(x6).reshape(-1))
-        p_rgb = torch.sigmoid(models.rgb(x3).reshape(-1))
-    probs = ((p_both + p_rgb) / 2).tolist()
-    return {name: float(p) for name, p in zip(names, probs)}
+        probs = torch.sigmoid(model(x).reshape(-1)).tolist()
+    return dict(zip(names, probs))
 
 
 def decide(scores: dict[str, float], receipt_cutoff: float) -> str:

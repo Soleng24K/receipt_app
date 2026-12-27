@@ -1,16 +1,20 @@
-"""ELA image and field cropping, the same way as in training (model v4).
+"""ELA image and field cropping, the same way as in training (model v5).
 
 - ela_image(image) -> ELA computed on the FULL image
 - ink_box(image, box) -> the OCR box tightened to the text (OCR boxes are loose)
 - crop_box(image, box) -> the area cut out for the model: ink box + padding, inside the image
-- fit(crop, fill) -> crop resized to 128 x 512 without stretching (same as make_dataset.py)
+- fit(crop, fill) -> crop resized to 128 x 512 without stretching (same as make_data.py)
 - crop_field(image, ela, box) -> RGB and ELA crops, each fitted to 128 x 512
 - to_input(rgb_crop, ela_crop) -> 6-channel normalised input (numpy, so no torch is needed here)
 - prepare_fields(image, boxes) -> model input for every field box
 Owner: Thy Sovanrina.
 
-ink_box() and fit() are copies of the training code. tests/test_preprocess.py checks them
-against the original, so do not change them without retraining.
+The v5 model reads the RGB channels only. The ELA channels are still made, the same way as in
+training, so an RGB + ELA model can be used again.
+
+crop_box() and fit() do the same as cut() and fit() in the v5 training code. ink_box() comes from
+v4: v5 was trained on tight boxes, and ink_box() gives those. tests/test_preprocess.py checks them
+against the training code, so do not change them without retraining.
 """
 
 from __future__ import annotations
@@ -81,9 +85,9 @@ def padded_box(box: tuple, image_size: tuple[int, int]) -> tuple[float, float, f
 
 
 def crop_box(image: Image.Image, box: tuple) -> Box:
-    """The area cut out for the model: ink box + padding, rounded the way Pillow's crop() rounds."""
+    """The area cut out for the model: ink box + padding, cut to whole pixels with int() as in v5."""
     x0, y0, x1, y1 = padded_box(ink_box(image, box), image.size)
-    return round(x0), round(y0), round(x1), round(y1)
+    return int(x0), int(y0), int(x1), int(y1)
 
 
 def fit(crop: Image.Image, fill: tuple[int, int, int]) -> Image.Image:
@@ -120,7 +124,7 @@ def _normalise(img: Image.Image) -> np.ndarray:
 def to_input(rgb_crop: Image.Image, ela_crop: Image.Image) -> np.ndarray:
     """Stack RGB then ELA into a 6 x 128 x 512 float32 array, ImageNet-normalised per channel.
 
-    The RGB + ELA model reads all 6 channels; the RGB-only model reads the first 3.
+    An RGB + ELA model reads all 6 channels; the v5 model reads the first 3.
     """
     return np.concatenate([_normalise(rgb_crop), _normalise(ela_crop)], axis=0).astype(np.float32)
 

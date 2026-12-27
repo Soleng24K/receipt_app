@@ -1,31 +1,25 @@
-# Model files
+# Model file
 
-Model **v4** is two models whose field scores are averaged. Copy them from Google Drive
-(`MyDrive/receipt_project/runs_v4/`) and rename them:
+Model **v5** is one file. Copy it from Google Drive (`MyDrive/receipt_project/`) and rename it:
 
 | Copy from Drive | Save here as | What it is |
 |---|---|---|
-| `runs_v4/both/best.pt` | `both.pt` | RGB + ELA model, 6 input channels |
-| `runs_v4/rgb/best.pt` | `rgb.pt` | RGB-only model, 3 input channels |
+| `runs_v5/rgb_aug/best.pt` | `rgb.pt` | RGB model, 3 input channels |
 
-Both are needed. Until they are here, the Verify page shows "Setup needed".
-If the two files are swapped, the app says which one does not match.
+Until it is here, the Verify page shows "Setup needed".
 
-`MODEL_CARD.md` describes the models, their training data and their limits.
+Every model in Drive is called `best.pt`, so make sure you take the one from `rgb_aug`. The app
+refuses a file from a `both` folder, but it cannot tell `rgb` and `rgb_aug` apart.
+
+`MODEL_CARD.md` describes the model, its training data and its limits.
 
 ## What the app expects
 
-**`both.pt` / `rgb.pt`**: a `state_dict` of torchvision EfficientNet-B0 built like this in training:
+**`rgb.pt`**: a `state_dict` of torchvision EfficientNet-B0 with one output, built like this in training:
 
 ```python
-def build_model(in_ch, dropout=0.2):
-    m = efficientnet_b0(weights=None)
-    old = m.features[0][0]
-    if in_ch != 3:   # only the 6-channel model changes the first conv
-        m.features[0][0] = nn.Conv2d(in_ch, old.out_channels, old.kernel_size, old.stride, old.padding, bias=False)
-    m.classifier[0] = nn.Dropout(p=dropout)
-    m.classifier[1] = nn.Linear(m.classifier[1].in_features, 1)
-    return m
+m = efficientnet_b0(weights=None)
+m.classifier[1] = nn.Linear(m.classifier[1].in_features, 1)
 ```
 
 A checkpoint dict that holds the `state_dict` under `model`, `state_dict` or `model_state_dict` also
@@ -33,13 +27,17 @@ works, and a `module.` prefix (from DataParallel) is removed.
 
 ## The cut-off
 
-A receipt is EDITED when its highest field score is at least **0.70**. This is `RECEIPT_CUTOFF` in
-`core/config.py`, chosen on 28 real receipts. It is **not** read from `metrics.json`: the cut-offs
-there were chosen on synthetic data.
+A receipt is EDITED when its highest field score is at least **0.36**. This is `RECEIPT_CUTOFF` in
+`core/config.py`. It belongs to this model file: it is the `cutoff` in `runs_v5/rgb_aug/metrics.json`,
+chosen on 9 real and 12 hand-edited receipts. A new model needs its own cut-off, so always change
+both together.
 
 ## Optional: results for the Model page
 
 These two files are only shown on the Model page. The app works without them.
+
+Do **not** copy `metrics.json` from `runs_v5`: v5 training writes it in another format, and the page
+would show only dashes. Write one in the format below.
 
 **`metrics.json`**: test results. Any of these numbers are shown if present (fractions or
 percentages; they may also sit one level down, e.g. under `"test"`):
@@ -64,5 +62,7 @@ threshold,recall,precision,false_alarm_rate
 ```
 
 Also accepted: `cutoff` for the cut-off, `tpr` for recall, `fpr` for the false alarm rate. Rates may be
-fractions or percentages. For the chart to match the Verify page, this table should be for the
-**averaged** v4 score, not one model on its own.
+fractions or percentages. For the chart to match the Verify page, this table must be made with the
+model in `rgb.pt`.
+
+(The numbers above only show the format. They are not v5 results.)

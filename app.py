@@ -18,9 +18,9 @@ from core import config, db, detector, ocr, pipeline
 ui.setup_page("Verify")
 
 
-@st.cache_resource(show_spinner="Loading the models…")
-def get_models() -> detector.Models:
-    return detector.load_models()
+@st.cache_resource(show_spinner="Loading the model…")
+def get_model() -> Any:
+    return detector.load_model()
 
 
 @st.cache_resource(show_spinner="Loading the text reader. The first time can take a minute…")
@@ -132,9 +132,9 @@ def run_check(data: bytes) -> pipeline.CheckResult | str:
     with st.status("Checking receipt…", expanded=True) as status:
         try:
             reader = get_reader()
-            models = get_models()
+            model = get_model()
             result = pipeline.verify_receipt(
-                data, reader=reader, scorer=lambda inputs: detector.score_fields(models, inputs),
+                data, reader=reader, scorer=lambda inputs: detector.score_fields(model, inputs),
                 receipt_cutoff=config.RECEIPT_CUTOFF, on_step=status.write)
         except (pipeline.ReceiptError, detector.ModelError) as err:
             status.update(label="Could not check this receipt", state="error", expanded=False)
@@ -253,10 +253,12 @@ with right:
     st.page_link("pages/1_History.py", label="Open History", icon=":material/history:")
     with st.expander("How to read this result"):
         st.markdown(
-            "Each score, from 0 to 1, is how likely a field is to be edited: the average of two "
-            "models, one that looks at the image and one that also looks at compression traces. "
+            "Each score, from 0 to 1, is how likely a field is to be edited. The model looks at the "
+            "picture of each value, for example at letters in another font, too light, too blurry "
+            "or not in line. "
             "The receipt is marked **Edited** when its highest field score reaches the cut-off. "
-            "The transaction ID is read for the used-before check but not scored.\n\n"
+            "The transaction ID is read for the used-before check but not scored, and names are not "
+            "checked.\n\n"
             "A **Genuine** result does not prove that the money arrived. A receipt made from scratch, "
             "or a real receipt sent twice, has no editing marks. When in doubt, check the payment "
             "notifications in your bank app.")

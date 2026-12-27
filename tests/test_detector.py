@@ -1,4 +1,4 @@
-"""The two v4 models load and their field scores are averaged. Model tests need torch."""
+"""The v5 model loads and scores each field from its RGB crop. Model tests need torch."""
 
 from __future__ import annotations
 
@@ -12,32 +12,30 @@ from core import config, detector
 
 
 def test_decide_uses_the_highest_field_score() -> None:
-    assert detector.decide({"amount": 0.91, "date": 0.1}, 0.70) == detector.EDITED
-    assert detector.decide({"amount": 0.70}, 0.70) == detector.EDITED
-    assert detector.decide({"amount": 0.69, "date": 0.2}, 0.70) == detector.GENUINE
+    assert detector.decide({"amount": 0.91, "date": 0.1}, 0.36) == detector.EDITED
+    assert detector.decide({"amount": 0.36}, 0.36) == detector.EDITED
+    assert detector.decide({"amount": 0.35, "date": 0.2}, 0.36) == detector.GENUINE
 
 
 def test_decide_needs_scores() -> None:
     with pytest.raises(ValueError):
-        detector.decide({}, 0.70)
+        detector.decide({}, 0.36)
 
 
-def test_receipt_cutoff_is_the_one_chosen_on_real_receipts() -> None:
-    assert config.RECEIPT_CUTOFF == 0.70
+def test_receipt_cutoff_is_the_one_chosen_with_the_v5_model() -> None:
+    assert config.RECEIPT_CUTOFF == 0.36
 
 
-def test_model_problem_names_the_missing_files(tmp_path: Path) -> None:
-    both, rgb = tmp_path / "both.pt", tmp_path / "rgb.pt"
+def test_model_problem_names_the_missing_file(tmp_path: Path) -> None:
+    path = tmp_path / "rgb.pt"
     if importlib.util.find_spec("torch") is None:
-        assert "PyTorch" in detector.model_problem(both, rgb)
+        assert "PyTorch" in detector.model_problem(path)
         return
-    problem = detector.model_problem(both, rgb)
-    assert "both.pt" in problem and "rgb.pt" in problem
-    both.write_bytes(b"x")
-    problem = detector.model_problem(both, rgb)
-    assert "rgb.pt" in problem and "both.pt" not in problem
-    rgb.write_bytes(b"x")
-    assert detector.model_problem(both, rgb) is None
+    assert "rgb.pt" in detector.model_problem(path)
+    with pytest.raises(detector.ModelError, match="rgb.pt"):
+        detector.load_model(path)
+    path.write_bytes(b"x")
+    assert detector.model_problem(path) is None
 
 
 def test_networks_match_the_training_architecture() -> None:
@@ -51,30 +49,30 @@ def test_networks_match_the_training_architecture() -> None:
         assert tuple(three(torch.zeros(2, 3, 128, 512)).shape) == (2, 1)
 
 
-def test_field_score_is_the_average_of_the_two_models(tmp_path: Path) -> None:
+def test_field_score_is_the_probability_from_the_rgb_channels(tmp_path: Path) -> None:
     torch = pytest.importorskip("torch")
     pytest.importorskip("torchvision")
     torch.manual_seed(0)
-    torch.save(detector.build_model(6).state_dict(), tmp_path / "both.pt")  # plain state_dicts,
-    torch.save(detector.build_model(3).state_dict(), tmp_path / "rgb.pt")   # as saved in training
-    models = detector.load_models(tmp_path / "both.pt", tmp_path / "rgb.pt")
+    torch.save(detector.build_model(3).state_dict(), tmp_path / "rgb.pt")  # a plain state_dict, as in training
+    model = detector.load_model(tmp_path / "rgb.pt")
 
     rng = np.random.default_rng(0)
     inputs = {name: rng.normal(size=(6, 128, 512)).astype(np.float32) for name in ("amount", "date")}
-    scores = detector.score_fields(models, inputs)
+    scores = detector.score_fields(model, inputs)
 
-    x = torch.from_numpy(np.stack([inputs["amount"], inputs["date"]]))
+    rgb = torch.from_numpy(np.stack([inputs["amount"], inputs["date"]]))[:, :3]
     with torch.inference_mode():
-        both = torch.sigmoid(models.both(x)).reshape(-1)
-        rgb = torch.sigmoid(models.rgb(x[:, :3])).reshape(-1)  # RGB-only model: first 3 channels
-    assert [scores["amount"], scores["date"]] == pytest.approx(((both + rgb) / 2).tolist(), abs=1e-6)
+        want = torch.sigmoid(model(rgb)).reshape(-1).tolist()
+    assert [scores["amount"], scores["date"]] == pytest.approx(want, abs=1e-6)
     assert all(0.0 <= p <= 1.0 for p in scores.values())
 
+    other_ela = {name: np.concatenate([x[:3], -x[3:]]) for name, x in inputs.items()}
+    assert detector.score_fields(model, other_ela) == pytest.approx(scores, abs=1e-6)  # ELA is not used
 
-def test_swapped_model_files_give_a_clear_error(tmp_path: Path) -> None:
+
+def test_wrong_model_file_gives_a_clear_error(tmp_path: Path) -> None:
     torch = pytest.importorskip("torch")
     pytest.importorskip("torchvision")
-    torch.save(detector.build_model(3).state_dict(), tmp_path / "both.pt")
-    torch.save(detector.build_model(6).state_dict(), tmp_path / "rgb.pt")
-    with pytest.raises(detector.ModelError, match="both.pt does not match EfficientNet-B0 with 6"):
-        detector.load_models(tmp_path / "both.pt", tmp_path / "rgb.pt")
+    torch.save(detector.build_model(6).state_dict(), tmp_path / "rgb.pt")  # an RGB + ELA model by mistake
+    with pytest.raises(detector.ModelError, match="rgb.pt does not match EfficientNet-B0 with 3"):
+        detector.load_model(tmp_path / "rgb.pt")

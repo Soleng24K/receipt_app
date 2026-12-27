@@ -264,5 +264,5 @@ def _sidebar() -> None:
                 details read from them and a fingerprint are kept.</span></div>
               <div>Use this as a helper, not a final judge. When a receipt is flagged, check the
                 payment in your bank app.</div>
-              <div class="ui-foot">Class M1 project · two EfficientNet-B0 models</div>
+              <div class="ui-foot">Class M1 project · EfficientNet-B0 model</div>
             </div>""")
