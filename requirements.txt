@@ -6,7 +6,8 @@ numpy>=1.26
 pillow>=10.1
 
 # Model (CPU is fine for the app)
-torch>=2.2
+# Pinned: Windows Smart App Control blocks the DLLs in torch 2.16.0
+torch==2.14.1
 torchvision>=0.17
 
 # OCR (field finding and reading)
