@@ -79,33 +79,32 @@ STEPS_HTML = """
 <ol class="ui-steps">
   <li><div><strong>Find the fields.</strong> OCR works out the bank layout and finds the box and text of
     each field: amount, second amount, date, from account, to account and transaction ID.</div></li>
-  <li><div><strong>Make the ELA image.</strong> The full screenshot is saved again as JPEG at quality 90.
-    The difference, multiplied by 20, shows where the compression does not match the rest.</div></li>
-  <li><div><strong>Crop each field.</strong> The OCR box is tightened to the text, padded by 10 px, cut
-    from both the screenshot and the ELA image, and fitted into 128 × 512 pixels.</div></li>
-  <li><div><strong>Score each field.</strong> Two EfficientNet-B0 models each give the chance, from 0 to 1,
-    that the field was edited: one reads the screenshot and the ELA image (6 channels), the other the
-    screenshot only. The field score is their average. The transaction ID is not scored.</div></li>
+  <li><div><strong>Crop each field.</strong> The OCR box is tightened to the text, padded a little, cut
+    from the screenshot, and fitted into 128 × 512 pixels.</div></li>
+  <li><div><strong>Score each field.</strong> An EfficientNet-B0 model looks at each crop and gives the
+    chance, from 0 to 1, that the field was edited. The transaction ID is not scored.</div></li>
   <li><div><strong>Decide.</strong> If the highest field score reaches the cut-off, the receipt is Edited.
     Otherwise it is Genuine.</div></li>
 </ol>"""
 
 DATA_HTML = """
 <dl class="ui-kv">
-  <dt>Receipts</dt><dd>1,500 synthetic <span>(fictional banks, fake values)</span></dd>
-  <dt>Field crops</dt><dd>50,854 <span>(4,740 edited, 46,114 genuine)</span></dd>
-  <dt>Kinds of edit</dt><dd>Retype, font shift, splice, copy-move</dd>
-  <dt>Split</dt><dd>70 / 15 / 15 by receipt</dd>
-  <dt>Layouts</dt><dd>ABA, ACLEDA, WING <span>(6 synthetic templates)</span></dd>
+  <dt>Real receipts</dt><dd>29 for training, 9 for checking <span>(all from our own team)</span></dd>
+  <dt>Typed values</dt><dd>Random names, numbers and dates <span>(in each bank's own font)</span></dd>
+  <dt>Field crops</dt><dd>16,760 <span>(8,676 edited, 8,084 genuine)</span></dd>
+  <dt>Kinds of edit</dt><dd>Typed over, pasted digits <span>(by hand and by code)</span></dd>
+  <dt>Layouts</dt><dd>ABA, ACLEDA, WING</dd>
 </dl>"""
 
 LIMITS_HTML = """
 <ul class="ui-lims">
-  <li>Trained on synthetic receipts, so accuracy on real receipts may be lower.</li>
-  <li>Copy-move edits are the hardest to catch.</li>
+  <li>All real receipts came from our own team, so accuracy on other people's receipts may be lower.</li>
+  <li>Cannot catch a perfect edit, with the same font, colour and sharpness as the original.</li>
+  <li>Does not check names, because the app does not read them.</li>
   <li>Cannot catch a receipt made from scratch, or a real receipt sent twice. The used-before warning
     covers the second case.</li>
-  <li>Works only for the three layouts it was trained on.</li>
+  <li>Works only for the three layouts it was trained on. If a bank changes its font, the model needs
+    new training.</li>
   <li>A screenshot forwarded many times loses some of its editing traces.</li>
 </ul>"""
 
@@ -130,13 +129,13 @@ else:
         ("ROC-AUC, fields", num(field["roc_auc"]), "Each field scored on its own"),
     ]))
     ui.caption("Figures from model/metrics.json.")
-ui.caption(f"Cut-off in use: {CUT:.2f}, chosen by testing on 28 real receipts.")
+ui.caption(f"Cut-off in use: {CUT:.2f}, chosen on 9 real and 12 hand-edited receipts.")
 
 ui.render('<hr class="ui-rule">')
 st.subheader("Cut-off trade-off")
 ui.render('<p class="ui-lead" style="margin-top:0">A receipt is marked Edited when its highest field '
           'score reaches the cut-off. A lower cut-off catches more edited receipts but also flags more '
-          f'genuine ones. We chose {CUT:.2f} by testing on 28 real receipts.</p>')
+          f'genuine ones. We chose {CUT:.2f} on 9 real and 12 hand-edited receipts.</p>')
 
 try:
     table = metrics.load_cutoff_table()

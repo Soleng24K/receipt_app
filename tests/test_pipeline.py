@@ -56,7 +56,7 @@ def test_edited_receipt_is_flagged_and_saved(tmp_path: Path) -> None:
     assert [f.name for f in result.flagged] == ["amount"]
     assert result.duplicate is None
     assert steps[0] == "Reading the receipt with OCR" and "ABA layout and 3 fields" in steps[1]
-    assert steps[2] == "Scoring 2 fields with the two models"
+    assert steps[2] == "Scoring 2 fields with the model"
     [saved] = db.list_checks(path=path)
     assert saved.id == result.check_id and saved.trx_id == "102938475610"
     assert saved.amount == "-25.00 USD" and saved.date_text == "17 Nov 2026 14:32"

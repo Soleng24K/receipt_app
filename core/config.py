@@ -2,7 +2,7 @@
 
 Must match the training code exactly (see CLAUDE.md):
 ELA quality 90, ELA scale 20, box tightened to the ink, crop 128 x 512 with fit(), ImageNet
-normalisation. Model v4 = two models (RGB + ELA, and RGB only) whose scores are averaged.
+normalisation. Model v5 = one model that reads the normal (RGB) crop of each field.
 """
 
 from __future__ import annotations
@@ -12,8 +12,7 @@ from pathlib import Path
 # --- Paths -------------------------------------------------------------------------------------
 ROOT = Path(__file__).resolve().parent.parent
 MODEL_DIR = ROOT / "model"
-BOTH_WEIGHTS_PATH = MODEL_DIR / "both.pt"  # 6 input channels: RGB + ELA  (runs_v4/both/best.pt)
-RGB_WEIGHTS_PATH = MODEL_DIR / "rgb.pt"    # 3 input channels: RGB only   (runs_v4/rgb/best.pt)
+RGB_WEIGHTS_PATH = MODEL_DIR / "rgb.pt"  # 3 input channels: RGB only (runs_v5/rgb_aug/best.pt)
 METRICS_PATH = MODEL_DIR / "metrics.json"          # optional: test results for the Model page
 CUTOFF_TABLE_PATH = MODEL_DIR / "cutoff_table.csv"  # optional: trade-off chart on the Model page
 DATA_DIR = ROOT / "data"
@@ -21,12 +20,12 @@ DB_PATH = DATA_DIR / "receipts.db"
 DEMO_DIR = DATA_DIR / "demo"
 
 # --- Decision ----------------------------------------------------------------------------------
-# A receipt is EDITED when its highest field score is at or above this.
-# Field score = average of the two models. Chosen on 28 real receipts (v4). Do NOT use the
-# cut-offs in metrics.json: they were chosen on synthetic data.
-RECEIPT_CUTOFF = 0.70
+# A receipt is EDITED when its highest field score is at or above this. It belongs to the model file:
+# train.py (v5) chose it on receipts the model never trained on (9 real, 12 edited by hand), and it
+# is the "cutoff" in runs_v5/rgb_aug/metrics.json. Change the model and the cut-off together.
+RECEIPT_CUTOFF = 0.36
 
-# --- Preprocessing (must match make_dataset.py / the v4 training code) -------------------------
+# --- Preprocessing (must match cut() and fit() in make_data.py, the v5 training code) ----------
 ELA_QUALITY = 90          # re-save as JPEG at this quality
 ELA_SCALE = 20            # multiply the absolute difference by this, then clip to 0-255
 INK_PAD_PX = 4            # ink_box(): look this far around the OCR box for the text
@@ -54,9 +53,8 @@ FIELDS: dict[str, str] = {
     "to_account": "To account",
 }
 
-# Fields the model scores. The same fields as the 28 real test receipts that set RECEIPT_CUTOFF:
-# scoring more fields would raise the false alarm rate above what was measured.
-# The transaction ID is read (for the used-before check) but not scored.
+# Fields the model scores. v5 was checked on every value of a receipt, so these are part of what was
+# measured. The transaction ID is read (for the used-before check) but not scored.
 SCORED_FIELDS: tuple[str, ...] = ("amount", "amount2", "date", "from_account", "to_account")
 
 # Words printed next to each field on the receipt (lower case). Longer phrases win over shorter ones,

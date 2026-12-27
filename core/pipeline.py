@@ -2,7 +2,7 @@
 
 1. OCR finds the layout and the fields             (core.ocr)
 2. ELA on the full image, then crops of the scored fields (core.preprocess)
-3. The two models score each field (average)       (core.detector)
+3. The model scores each field                       (core.detector)
 4. Look for an earlier check, then save this one     (core.db)
 
 Only config.SCORED_FIELDS are scored. Other fields (the transaction ID) are read but not scored.
@@ -109,7 +109,7 @@ def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: 
 
     inputs = preprocess.prepare_fields(image, to_score)
     n = len(inputs)
-    step(f"Scoring {n} field{'s' if n != 1 else ''} with the two models")
+    step(f"Scoring {n} field{'s' if n != 1 else ''} with the model")
     scores = scorer(inputs)
     result = detector.decide(scores, receipt_cutoff)
 
