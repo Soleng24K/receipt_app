@@ -84,6 +84,8 @@ def test_model_page_with_results(app_dir: Path) -> None:
     assert not at.exception
     assert at.slider(key="cut").value == 0.36
     assert "87.1%" in page_text(at) and "Chosen cut-off" in page_text(at)
+    assert "Tested on 10 receipts." in page_text(at)
+    assert "Misses edits in &lt; 5 px text." in page_text(at)  # text from the file is escaped
 
     at.slider(key="cut").set_value(0.8).run()
     assert not at.exception

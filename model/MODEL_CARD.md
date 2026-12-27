@@ -60,8 +60,33 @@ ROC-AUC of v5 in training: 0.999 per value, 0.981 per receipt.
 - These numbers are **optimistic**: the best epoch and the cut-off were chosen on the same pictures.
 - The cut-off is tight: two of the real check receipts have a value that scores 0.35.
 
-**Final test (set 2: 37 edited and 18 real receipts): not done yet for v5.** v4 caught 30 of 37 and
-flagged 7 of 18.
+**Final test:** set 2, 55 pictures of 20 receipts (37 edited, 18 real). Run once in Colab, with exact
+boxes and every value. Two missing labels were added first (a changed name that is shown twice).
+
+| Pictures | Model | Edited receipts caught | Real receipts flagged |
+|---|---|---|---|
+| As they are | **v5** | **37 of 37** | **1 of 18** |
+| As they are, **in the app** (OCR boxes, 5 fields) | v5 | 34 of 37 | 2 of 18 |
+| | v4 | 30 of 37 | 7 of 18 |
+| All saved as the same JPEG | v5 | 35 of 37 | 0 of 18 |
+| All made 900 px wide, same JPEG | v5 | 28 of 37 | 1 of 18 |
+| | v4 | 29 of 37 | 9 of 18 |
+
+ROC-AUC of v5 on the pictures as they are: 0.978 per value, 0.998 per receipt (v4: 0.83 and 0.85).
+
+- **Small WING pictures are the weak point.** At 900 px wide, v5 still catches all 27 ABA and ACLEDA
+  edits, but only 1 of 10 WING edits. At full size (1,652 px) it catches all 10, and 8 of 10 after the
+  same-JPEG step, so it is the shrinking that hides them.
+- **In the app** v5 misses 3 edits: two names, which the app does not read, and one ABA amount. On ABA
+  receipts below 10 USD the app scores only the small amount in the list, not the big one at the top.
+  The two real receipts it flags (both ACLEDA) score 0.43 and 0.44, close to the cut-off.
+- **3 of the 20 receipts were also in the training data** (`acleda_101`, `acleda_102`, `wing_105`).
+  Without them v5 gets 31 of 31 and 0 of 15 as they are, 28 of 31 and 2 of 15 in the app, 29 of 31
+  and 0 of 15 as JPEG, and 24 of 31 and 1 of 15 at 900 px.
+- The edited ACLEDA pictures are larger than the real ones (about 1,280 px wide, against 790 to
+  940 px), which may make them easier to tell apart. v5 does not simply mark large pictures: it
+  flagged only 9 of the 170 unedited values.
+- Set 2 is used now. Do not choose a model or a cut-off on it; a new model needs new test receipts.
 
 Earlier runs on synthetic receipts, for reference:
 
@@ -78,6 +103,8 @@ Earlier runs on synthetic receipts, for reference:
   other people.
 - A perfect edit (same font, colour and sharpness as the original) cannot be seen in the picture.
 - Names are not checked, because the app does not read them.
+- Misses most WING edits when the picture was made smaller (see the final test). Check the original
+  screenshot.
 - Cannot detect receipts made from scratch or real receipts sent twice (no edit traces).
 - Only the three banks it was trained on. If a bank changes the font in its app, the model needs new
   examples and new training.

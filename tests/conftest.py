@@ -31,6 +31,8 @@ def write_results(folder: Path, receipt: float = 0.42, field: float = 0.5) -> No
     (folder / "metrics.json").write_text(json.dumps({
         "field_level": {"threshold": field, "roc_auc": 0.952, "recall": 0.88, "false_alarm_rate": 0.07},
         "receipt_level": {"threshold": receipt, "roc_auc": 0.935, "recall": 0.871, "false_alarm_rate": 0.084},
+        "notes": ["Tested on 10 receipts."],
+        "weak_point": "Misses edits in < 5 px text.",
     }), encoding="utf-8")
     rows = ["threshold,recall,precision,false_alarm_rate"]
     for t, r, fa in [(0.05, 0.978, 0.715), (0.2, 0.926, 0.287), (0.4, 0.876, 0.091),

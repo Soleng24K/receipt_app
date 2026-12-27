@@ -34,7 +34,8 @@ both together.
 
 ## Optional: results for the Model page
 
-These two files are only shown on the Model page. The app works without them.
+These two files are only shown on the Model page. The app works without them. They now hold the v5
+final test (set 2, pictures as they are). A new model needs new ones.
 
 Do **not** copy `metrics.json` from `runs_v5`: v5 training writes it in another format, and the page
 would show only dashes. Write one in the format below.
@@ -50,7 +51,8 @@ percentages; they may also sit one level down, e.g. under `"test"`):
 ```
 
 Also accepted: `auc` / `test_auc` for ROC-AUC, `tpr` for recall, `fpr` / `false_positive_rate` for the
-false alarm rate.
+false alarm rate. Two optional texts are shown under the numbers: `"notes"` (a list of sentences, for
+example what was tested) and `"weak_point"` (one text, shown as a warning).
 
 **`cutoff_table.csv`**: one row per cut-off, receipt level. Column names are not case-sensitive.
 If there is a `level` column, only `receipt` rows are used.
