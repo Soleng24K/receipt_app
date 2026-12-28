@@ -25,7 +25,14 @@ FIELD_IN_SENTENCE = {
     "to_account": "receiver's account number",
     "bank": "bank name",
     "merchant_id": "merchant ID",
+    "external_id": "external ID",
     "hash": "transaction hash",
+    "fee": "fee",
+    "total": "total",
+    "exchange_rate": "exchange rate",
+    "outlet": "outlet",
+    "remark": "remark",
+    "other": "value in a row that the app does not know",
 }
 
 # The text rules (core/text_rules.py): name -> label on the page

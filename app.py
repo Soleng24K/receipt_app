@@ -13,7 +13,7 @@ from typing import Any
 import streamlit as st
 
 import ui
-from core import config, db, detector, ocr, pipeline, text_rules
+from core import config, db, detector, groups, ocr, pipeline, text_rules
 
 ui.setup_page("Verify")
 
@@ -49,13 +49,16 @@ def setup_html(problems: list[str]) -> str:
 def verdict_html(result: pipeline.CheckResult) -> str:
     cutoff = f"{result.receipt_cutoff:.2f}"
     flagged = result.flagged
-    if result.result == detector.EDITED and flagged:
-        names = [ui.FIELD_IN_SENTENCE[f.name] for f in flagged]
-        listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-        score_part = "Its score" if len(names) == 1 else "The highest score"
-        body = (f"The {ui.esc(listed)} {'looks' if len(names) == 1 else 'look'} edited. {score_part}, "
-                f"<b>{result.max_score:.2f}</b>, is at or above the cut-off of {cutoff}. "
-                "Check this payment another way before you accept it.")
+    changed = [ui.esc(g.message) for g in result.rows if g.status == groups.EDITED]
+    if result.result == detector.EDITED:
+        body = " ".join(changed) + " " if changed else ""
+        if flagged:
+            names = [ui.FIELD_IN_SENTENCE[f.name] for f in flagged]
+            listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+            score_part = "Its score" if len(names) == 1 else "The highest score"
+            body += (f"The {ui.esc(listed)} {'looks' if len(names) == 1 else 'look'} edited. {score_part}, "
+                     f"<b>{result.max_score:.2f}</b>, is at or above the cut-off of {cutoff}. ")
+        body += "Check this payment another way before you accept it."
         return (f'<div class="ui-verdict bad" role="status">{ui.icon("alert")}<div>'
                 f'<span class="ui-eyebrow">Result</span><span class="ui-word">Edited</span><p>{body}</p></div></div>')
     if result.state == db.CHECK:
@@ -72,7 +75,8 @@ def verdict_html(result: pipeline.CheckResult) -> str:
             reasons.append(f"The {names(result.unsure)} is in Khmer, so the app cannot read it, and it looks unusual.")
         if not result.layout:
             reasons.append("The app does not know this layout. The model only learned ABA, ACLEDA and WING receipts.")
-        reasons += [ui.esc(r.message) for r in result.problems]
+        reasons += [ui.esc(g.message) for g in result.wrong_rows]
+        reasons += [ui.esc(text) for text in result.layout_problems] + [ui.esc(r.message) for r in result.problems]
         if result.missing:
             reasons.append(f"The app could not find the {names(result.missing)}.")
         items = "".join(f"<li>{r}</li>" for r in reasons)
@@ -129,15 +133,22 @@ def scores_html(result: pipeline.CheckResult) -> str:
 
 
 def rules_html(result: pipeline.CheckResult) -> str:
-    """The text checks: does the text on the receipt agree with itself?"""
+    """The layout, group and text checks: do the labels and values fit together?"""
     chips = {text_rules.OK: ui.chip("good", "OK", "check"), text_rules.PROBLEM: ui.chip("warn", "Please check", "warn"),
              text_rules.NOT_CHECKED: ui.chip("muted", "Not checked")}
-    rows = ""
-    for r in result.rules:
-        row_class = ' class="flag"' if r.status == text_rules.PROBLEM else ""
-        rows += f'<tr{row_class}><th scope="row">{ui.esc(ui.RULE_LABELS[r.name])}</th><td>{chips[r.status]}</td></tr>'
-    return ('<div class="ui-head"><h3>Text checks</h3><span class="ui-caption">Does the text agree with itself?</span></div>'
-            f'<div class="ui-table-wrap"><table class="ui-scores"><tbody>{rows}</tbody></table></div>') if rows else ""
+    states = [g.status for g in result.rows]
+    readable = groups.OK in states  # labels in Khmer cannot be read
+    label_chip = (ui.chip("bad", "Edited", "alert") if groups.EDITED in states else chips[text_rules.PROBLEM]
+                  if groups.PROBLEM in states else chips[text_rules.OK if readable else text_rules.NOT_CHECKED])
+    layout_chip = chips[text_rules.PROBLEM if result.layout_problems else text_rules.OK if readable else text_rules.NOT_CHECKED]
+    checks = [(f"Labels of the {len(states)} groups" if states else "Labels of the groups", bool(result.wrong_rows), label_chip),
+              ("Rows and title fit the layout", bool(result.layout_problems), layout_chip)]
+    checks += [(ui.RULE_LABELS[r.name], r.status == text_rules.PROBLEM, chips[r.status]) for r in result.rules]
+    rows = "".join(f'<tr{" class=flag" if wrong else ""}><th scope="row">{ui.esc(name)}</th><td>{chip}</td></tr>'
+                   for name, wrong, chip in checks)
+    return ('<div class="ui-head"><h3>Layout and group checks</h3><span class="ui-caption">Do the labels and values fit '
+            'together?</span></div>'
+            f'<div class="ui-table-wrap"><table class="ui-scores"><tbody>{rows}</tbody></table></div>')
 
 
 def saved_html(result: pipeline.CheckResult) -> str:
@@ -263,13 +274,17 @@ if isinstance(outcome, str):
 
 result: pipeline.CheckResult = outcome
 with left:
-    show_boxes = st.toggle("Show field boxes", value=True, key="show_boxes")
-    image = pipeline.open_image(data)
-    shown = (pipeline.draw_field_boxes(image, result.fields, result.receipt_cutoff, result.unsure)
-             if show_boxes else image)
+    toggle1, toggle2 = st.columns(2)
+    show_boxes = toggle1.toggle("Show values", value=True, key="show_boxes")
+    show_groups = toggle2.toggle("Show groups", value=True, key="show_groups", disabled=not result.rows)
+    shown = pipeline.open_image(data)
+    if show_boxes:
+        shown = pipeline.draw_field_boxes(shown, result.fields, result.receipt_cutoff, result.unsure)
+    if show_groups:
+        shown = pipeline.draw_group_boxes(shown, result.rows, result.small, result.top_group)
     st.image(shown, width="stretch")
-    ui.caption(f"{name}. The boxes show the area the model read for each field. "
-               "Red means the field looks edited, orange means the app is not sure.")
+    ui.caption(f"{name}. Green: a value the model checked. Blue: a group, a label and its value. "
+               "Red means edited, orange means the app is not sure.")
 
 with right:
     ui.render(verdict_html(result))
@@ -294,10 +309,11 @@ with right:
             "picture of each value, for example at letters in another font, too light, too blurry "
             "or not in line. "
             "The receipt is marked **Edited** when its highest field score reaches the cut-off.\n\n"
-            "The text checks look at the words and numbers. For example, a transaction ID cannot look like "
-            "an amount, both amounts must be the same, and "
-            "the date must fit the date inside an ACLEDA or WING ID. When a text check has a problem, a "
-            "field was not found or the picture is too small, the result is **Please check**.\n\n"
+            "The layout and group checks look at the words and numbers. A group is a label and its value. A bank "
+            "always prints the same labels, so a changed label makes the receipt **Edited** too. A transaction ID "
+            "cannot look like an amount, both amounts must be the same, and the date must fit the date inside an "
+            "ACLEDA or WING ID. When one of these checks is not sure, a field was not found or the picture is too "
+            "small, the result is **Please check**.\n\n"
             "A **Genuine** result does not prove that the money arrived. A receipt made from scratch, "
             "or a real receipt sent twice, has no editing marks. When in doubt, check the payment "
             "notifications in your bank app.")

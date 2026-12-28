@@ -82,7 +82,9 @@ def fits_label(name: str, text: str) -> bool:
         return read_day(text) is not None or re.search(r"\d", t) is None or re.search(r"20\d\d", t) is not None
     if name in ("from_account", "to_account"):
         return len(re.findall(r"[\d*#]", t)) >= 5 and not money and read_day(text) is None
-    return not money and read_day(text) is None and re.fullmatch(r"[\d.,-]+", t) is None  # names and banks
+    if name in ("name_top", "sender", "receiver", "bank"):
+        return not money and read_day(text) is None and re.fullmatch(r"[\d.,-]+", t) is None
+    return True
 
 
 def day_in_id(layout: str | None, trx_id: str | None) -> date | None:
@@ -131,7 +133,7 @@ def same_amount(a: str | None, b: str | None) -> bool | None:
         return True
     small, big = sorted((x, y))
     if f"{big:.2f}" in (f"5{small:.2f}", f"8{small:.2f}"):    # OCR can read the $ in front as 5 or 8
-        return None
+        return re.fullmatch(r"\W*[\d.,]+", str(a if x == big else b).strip()) is not None  # then no other sign is left
     return False
 
 

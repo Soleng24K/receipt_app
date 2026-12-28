@@ -41,20 +41,27 @@ Receipt screenshot
    │
    ├─► OCR finds and reads the fields (amounts, date, names, accounts, IDs, …)
    │       ├─► transaction ID + image fingerprint ─► SQLite ─► duplicate warning
+   │       ├─► groups: does every row have the label this bank prints there?
    │       └─► text rules: does the text fit together?
    │
    ├─► tighten each field box to the text, crop it from the screenshot (128 × 512)
    │
    └─► EfficientNet-B0 model ─► a score from 0 to 1 for each field
 
-highest field score ≥ 0.36? ─────────────────────► EDITED
-no, but the text does not fit, a field was not
-found, or the picture is too small? ─────────────► PLEASE CHECK
+highest field score ≥ 0.36, or a label was
+changed? ────────────────────────────────────────► EDITED
+no, but a row or the text does not fit, a field
+was not found, or the picture is too small? ─────► PLEASE CHECK
 otherwise ───────────────────────────────────────► GENUINE
 ```
 
 The model scores every value the app reads. The 0.36 cut-off was chosen on 9 real and 12 hand-edited
 receipts.
+
+The model checks the values. The labels are checked by **layout and groups**: one row is one group, a label
+and its value. The app knows the labels of the layouts we collected (`config.ROW_LABELS`), so it sees a changed
+label ("Vra" in the place of "Merchant ID"), a missing label or row, and a changed title. Turn on "Show groups"
+on the Verify page to see them.
 
 The text rules compare the words and numbers on the receipt:
 
@@ -83,6 +90,7 @@ receipt_app/
 │   ├── preprocess.py       # ELA + field cropping
 │   ├── detector.py         # load the model, score each field
 │   ├── ocr.py              # find and read fields
+│   ├── groups.py           # layout and groups: does every row have the right label?
 │   ├── text_rules.py       # does the text on the receipt fit together?
 │   ├── pipeline.py         # one check from start to end
 │   └── db.py               # SQLite: save checks, find duplicates
@@ -143,7 +151,7 @@ PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
 | Member | Responsible for |
 |---|---|
 | Niem Vannara | Verify page, connecting all parts (`app.py`) |
-| Thy Sovanrina | Model and field reading (`core/detector.py`, `core/preprocess.py`, `core/ocr.py`, `core/text_rules.py`), Model page |
+| Thy Sovanrina | Model and field reading (`core/detector.py`, `core/preprocess.py`, `core/ocr.py`, `core/groups.py`, `core/text_rules.py`), Model page |
 | Doung Rachana | Database and History page (`core/db.py`, `pages/1_History.py`) |
 | Chhorn Roththida | Duplicate warning (`core/db.py` duplicate check, on the Verify page) |
 
@@ -195,10 +203,12 @@ PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
   has no edit traces; the duplicate warning covers the second case.
 - A perfect edit (same font, colour and sharpness as the original) cannot be detected.
 - The app cannot read Khmer. The model still looks at a Khmer name or date, but the text rules cannot
-  compare it.
+  compare it, and labels in Khmer are not checked.
+- A real receipt with rows we have not seen yet gets Please check, until its labels are added to
+  `config.ROW_LABELS`.
 - Small pictures (less than 700 px wide) are always Please check, because the model is often wrong on them.
   In Telegram, ask for the screenshot as a file, not as a photo.
-- The fee and the kind of transfer (WING) and the exchange rate (ACLEDA) are not checked.
+- Text outside the groups is not checked: the logo, the footer, and the kind of transfer on WING receipts.
 - The model misses most WING edits when the picture was made smaller (1 of 10 caught at 900 px wide).
   A changed date is still found by the text rule. Check the original screenshot.
 - All real receipts used for training and checking came from our own team, so accuracy on other
@@ -212,6 +222,6 @@ PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
 |---|---|
 | Model | v5 (one model, `rgb.pt`, cut-off 0.36). Final test: 37 of 37 edited receipts caught, 1 of 18 real ones flagged; weak on small WING pictures (see `model/MODEL_CARD.md`) |
 | OCR / field reading | Reads names, IDs, accounts, amounts and dates on all 14 layouts we collected, including ACLEDA in Khmer |
-| Text rules | Done (5 rules). The app with the rules still has to run on the final test set |
+| Layout, groups and text rules | Done. The app with the rules still has to run on the final test set |
 | Database | Done (history, used-before warning) |
 | Streamlit pages | Done (Verify, History, Model) |

@@ -64,7 +64,8 @@ def test_circle_must_fit_the_name() -> None:
 def test_both_amounts_must_be_the_same() -> None:
     assert status("ABA", {**ABA, "amount": "98.50 USD"}, "same amount") == "problem"
     assert status("ABA", {**ABA, "amount2": "34,000.00 KHR"}, "same amount") == "not checked"  # other currency
-    assert same_amount("30 $", "30.00 #Q48") is True and same_amount("S177.59", "5177.59") is None  # $ read as 5
+    assert same_amount("30 $", "30.00 #Q48") is True and same_amount("S177.59", "5177.59") is True  # $ read as 5
+    assert same_amount("5.00 USD", "55.00 USD") is False and same_amount("5.00 $", "55.00 #Q48") is False
     assert status("ACLEDA", {"amount": "24.95 $", "debit": "-24.95 USD"}, "same amount") == "ok"
     assert status("ACLEDA", {"amount": "24.95 $", "debit": "-101,000 KHR"}, "same amount") == "not checked"
 

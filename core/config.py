@@ -62,7 +62,14 @@ FIELDS: dict[str, str] = {
     "to_account": "To account",
     "bank": "Bank",
     "merchant_id": "Merchant ID",
+    "external_id": "External ID",
     "hash": "Transaction hash",
+    "fee": "Fee",
+    "total": "Total",
+    "exchange_rate": "Exchange rate",
+    "outlet": "Outlet",
+    "remark": "Remark",
+    "other": "Other value",  # the value of a row whose label the app does not know
 }
 
 # Fields the model scores: every value the app reads. v5 learned all of them, and on 30 real receipts
@@ -93,7 +100,7 @@ FIELD_LABELS: dict[str, tuple[str, ...]] = {
     "date": ("transaction date", "date and time", "date & time", "date", "date/time"),
     "from_account": ("from account", "from acc", "sender account", "source account",
                      "debit account"),
-    "to_account": ("to account", "to acc", "beneficiary account", "receiver account"),
+    "to_account": ("to account", "to acc", "beneficiary account", "receiver account", "recipient account"),
     "account": ("account", "account no.", "account number"),
     "debit": ("debit amount",),
     "hash": ("transaction hash", "bakong hash"),
@@ -102,10 +109,53 @@ FIELD_LABELS: dict[str, tuple[str, ...]] = {
     "receiver": ("receiver", "recipient name", "merchant name", "seller"),
     "bank": ("bank", "from bank", "merchant bank"),
     "name_top": ("transfer to", "received from", "paid by"),
+    "external_id": ("external #",),
+    "fee": ("fee",),
+    "total": ("total",),
+    "exchange_rate": ("exchange rate",),
+    "outlet": ("outlet",),
+    "remark": ("remark",),
 }
 
 # Values that are words, so they are also taken when they have no digit in them.
-WORD_FIELDS: tuple[str, ...] = ("sender", "receiver", "bank", "name_top")
+WORD_FIELDS: tuple[str, ...] = ("sender", "receiver", "bank", "name_top", "fee", "outlet", "remark")
+
+# The groups: one row is one group, a label and its value. These are the labels of every layout we know, from
+# top to bottom ("" = a label in Khmer, which the app cannot read). A bank always prints the same labels in
+# the same letters, so another label is a sign of editing (core/groups.py). Add a new layout here.
+ROW_LABELS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "ABA": (
+        ("Trx. ID", "From account", "Original amount", "Reference #", "To account", "Transaction date"),
+        ("", "From account", "Original amount", "Reference #", "To account", "Transaction date"),
+        ("Trx. ID", "From account", "Original amount", "Reference #", "Sender", "To account", "Transaction date"),
+        ("Trx. ID", "Consumer ID", "External #", "From account", "Original amount", "Reference #", "Transaction date"),
+        ("", "Bakong hash #", "Bank", "From account", "Original amount", "Reference #", "Seller", "Transaction date"),
+        ("Trx. ID", "Bank", "Original amount", "Outlet", "Payer", "Reference #", "Remark", "To account",
+         "Transaction date", "Transaction hash #"),
+    ),
+    "ACLEDA": (
+        ("External Txn Ref", "Date", "Receiver", "Account No.", "Amount", "Paid From", "Account No.", "From Bank",
+         "Reference No."),
+        ("Receiver", "Account No.", "Amount", "Paid From", "Account No.", "Exchange Rate", "Reference No.", "Date"),
+        ("Receiver", "Account No.", "Amount", "Paid From", "Account No.", "Reference No.", "Date"),
+    ),
+    "WING": (
+        ("Date and Time", "From Account", "Merchant Name", "Merchant ID", "Merchant Bank", "Payment Amount", "Fee",
+         "Transaction ID", "Transaction Hash"),
+        ("Date and Time", "From Account", "Recipient Name", "Recipient Account", "Amount", "Fee", "Transaction ID"),
+        ("Date and Time", "Amount", "Fee", "Total", "Transaction ID"),
+    ),
+}
+# The title at the top. It is always there (ABA has one only for transfers, so it is not in this list).
+TITLES: dict[str, tuple[str, ...]] = {
+    "ACLEDA": ("Transaction KHQR from", "Transaction QR from"),
+    "WING": ("Transaction Details",),
+}
+LABEL_ALIKE = 0.75        # how much of a label must be the same letters. OCR can read a letter or two wrong
+LABEL_READABLE = 0.5      # OCR is less sure than this about labels in Khmer (0.49 at most on our receipts)
+LABEL_READABLE_IN_KHMER = 0.8  # the same for receipts where all labels are in Khmer. Higher, to be on the safe side
+LABEL_SIZE_DIFFERENCE = 0.1  # letters of a label differ by 1 pixel at most on our real receipts
+FOOTER_WORDS = ("call center", "disclaimer")  # lines below the rows
 
 # ACLEDA receipts in Khmer: EasyOCR cannot read Khmer, so their labels are never found. The value
 # rows below the big amount are always in one of these orders.
@@ -134,3 +184,4 @@ OCR_LANGUAGES = ("en",)
 BOX_OK_RGB = (30, 142, 90)
 BOX_FLAG_RGB = (209, 47, 47)
 BOX_UNSURE_RGB = (176, 120, 0)
+BOX_GROUP_RGB = (42, 120, 214)

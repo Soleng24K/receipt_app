@@ -73,6 +73,20 @@ not how good it is.
 | 30 real receipts, app before (5 fields) | 0 | – | 30 |
 | **30 real receipts, app now** | **0** | **1** | **29** |
 
+**Labels.** The model learned only values and calls every label edited, so the app does not give it labels.
+`core/groups.py` checks them. We changed one label on 39 real receipts (only in memory):
+
+| Change | Edited | Please check | Missed |
+|---|---|---|---|
+| Another word in another font and size | 39 | 0 | 0 |
+| Another word in the font and size of the bank | 0 | 39 | 0 |
+| Label erased | 0 | 39 | 0 |
+| Whole row erased | 0 | 37 | 2 |
+| Title changed (ACLEDA, WING) | 0 | 24 | 0 |
+
+There was no false alarm on the real receipts. The 2 missed rows are "Sender" (ABA) and "Exchange Rate"
+(ACLEDA): some real receipts do not have them.
+
 The two "Please check" receipts have a date in Khmer. The text rules alone (without the model) find 14 of
 the 30 edits and have no false alarm on the 30 real receipts.
 
@@ -127,7 +141,7 @@ Earlier runs on synthetic receipts, for reference:
   at 90% of the size, 7 at 80%, 9 at 70% and 22 at 60%. It did not learn blurry small pictures. So the app
   never says Edited or Genuine for a picture less than 700 px wide, only Please check. The next training
   needs pictures made smaller.
-- The app does not check the fee and the kind of transfer (WING) and the exchange rate (ACLEDA).
+- The app does not check text outside the groups: the logo, the footer and the kind of transfer (WING).
 - The app cannot read Khmer text. The model looks at the pixels of a Khmer name or date, but the text
   rules cannot compare it.
 - Misses most WING edits when the picture was made smaller (see the final test). Check the original

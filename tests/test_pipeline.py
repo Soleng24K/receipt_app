@@ -30,11 +30,12 @@ class FakeReader:
                 for text, (x0, y0, x1, y1) in self.items]
 
 
-def receipt_png(width: int = 800) -> bytes:
+def receipt_png(width: int = 800, big_label: str = "") -> bytes:
     img = Image.new("RGB", (width, 700), (250, 250, 248))
     draw = ImageDraw.Draw(img)
-    for _, box in ITEMS:
-        draw.rectangle(box, fill=(30, 35, 40))
+    for text, (x0, y0, x1, y1) in {*ITEMS, *FULL}:
+        extra = 4 if text == big_label else 0  # letters of a label that someone typed over
+        draw.rectangle((x0, y0 - extra, x1, y1 + extra), fill=(30, 35, 40))
     buffer = io.BytesIO()
     img.save(buffer, "PNG")
     return buffer.getvalue()
@@ -64,10 +65,15 @@ def test_edited_receipt_is_flagged_and_saved(tmp_path: Path) -> None:
     assert set(saved.field_scores) == {"amount", "date", "trx_id"}
 
 
-FULL = ITEMS + [
-    ("SD", (60, 170, 110, 200)), ("Received from", (180, 220, 300, 240)), ("SOK DARA", (310, 220, 420, 240)),
+FULL = [  # all rows of an ABA transfer
+    ("ABA Bank", (40, 30, 160, 52)), ("-25.00 USD", (180, 160, 420, 210)),
+    ("SD", (60, 170, 110, 200)), ("Transfer to", (180, 220, 300, 240)), ("SOK DARA", (310, 220, 420, 240)),
+    ("Trx. ID:", (40, 260, 120, 282)), ("102938475610", (380, 260, 560, 282)),
+    ("From account:", (40, 300, 170, 322)), ("001 111 222", (420, 300, 560, 322)),
     ("Original amount:", (40, 340, 190, 362)), ("25.00 USD", (460, 340, 560, 362)),
     ("Reference #:", (40, 380, 150, 402)), ("100FT31111111", (420, 380, 560, 402)),
+    ("To account:", (40, 420, 150, 442)), ("003 333 444", (420, 420, 560, 442)),
+    ("Transaction date:", (40, 460, 200, 482)), ("17 Nov 2026 14:32", (380, 460, 540, 482)),
 ]
 
 
@@ -78,12 +84,13 @@ def check(items: list, path: Path, amount: float = 0.1) -> pipeline.CheckResult:
 
 def test_every_value_is_scored(tmp_path: Path) -> None:
     result = check(FULL, tmp_path / "r.db")
-    assert {f.name for f in result.scored} == {"amount", "amount2", "name_top", "trx_id", "id2", "date"}
-    assert result.state == "GENUINE" and not result.missing and not result.problems
+    assert {f.name for f in result.scored} == {"amount", "amount2", "name_top", "trx_id", "id2", "date", "from_account",
+                                               "to_account"}
+    assert result.state == "GENUINE" and not result.warnings and [g.status for g in result.rows] == ["ok"] * 6
 
 
 def test_missing_value_means_please_check(tmp_path: Path) -> None:
-    result = check([i for i in FULL if i[0] not in ("Received from", "SOK DARA")], tmp_path / "r.db")
+    result = check([i for i in FULL if i[0] not in ("Transfer to", "SOK DARA")], tmp_path / "r.db")
     assert result.result == "GENUINE" and result.state == "CHECK" and result.missing == ["name_top"]
     [saved] = db.list_checks(path=tmp_path / "r.db")
     assert saved.state == "CHECK" and saved.warnings == ("not found: name_top",)
@@ -96,6 +103,33 @@ def test_text_that_does_not_fit_means_please_check(tmp_path: Path) -> None:
     [saved] = db.list_checks(path=tmp_path / "r.db")
     assert saved.warnings == ("circle and name",)  # the name of the rule, not the name on the receipt
     assert check(items, tmp_path / "r2.db", amount=0.9).state == "EDITED"  # the model comes first
+
+
+def relabel(old: str, new: str) -> list:
+    return [(new, box) if text == old else (text, box) for text, box in FULL]
+
+
+def test_changed_label_makes_the_receipt_edited(tmp_path: Path) -> None:
+    def run(items: list, big_label: str = "") -> pipeline.CheckResult:
+        return pipeline.verify_receipt(receipt_png(big_label=big_label), reader=FakeReader(items), scorer=scorer(0.1),
+                                       receipt_cutoff=0.70, db_path=tmp_path / "r.db")
+
+    changed = run(relabel("Reference #:", "Vra"), "Reference #:")
+    assert changed.state == "EDITED" and not changed.flagged and changed.warnings == ["label of row 4"]
+    [row] = changed.wrong_rows
+    assert (row.label, row.expected, row.status) == ("Vra", "Reference #", "edited")
+    assert changed.field("id2").text == "100FT31111111"  # the value still gets a score
+    same_size = run(relabel("Reference #:", "Vra"))      # could also be a new layout, so not sure
+    assert same_size.state == "CHECK" and 'should be "Reference #"' in same_size.wrong_rows[0].message
+    assert np.asarray(pipeline.draw_group_boxes(pipeline.open_image(receipt_png()), changed.rows)).shape == (700, 800, 3)
+
+
+def test_missing_row_means_please_check(tmp_path: Path) -> None:
+    result = check([i for i in FULL if i[0] not in ("To account:", "003 333 444")], tmp_path / "r.db")
+    assert result.state == "CHECK" and result.warnings == ["rows or title do not fit"]
+    assert '"To account"' in result.layout_problems[0]
+    [saved] = db.list_checks(path=tmp_path / "r.db")
+    assert saved.warnings == ("rows or title do not fit",)
 
 
 def test_small_picture_is_never_edited_or_genuine(tmp_path: Path) -> None:

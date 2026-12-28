@@ -87,11 +87,13 @@ STEPS_HTML = """
     from the screenshot, and fitted into 128 × 512 pixels.</div></li>
   <li><div><strong>Score each field.</strong> An EfficientNet-B0 model looks at each crop and gives the
     chance, from 0 to 1, that the field was edited.</div></li>
+  <li><div><strong>Check the layout and the groups.</strong> A group is a label and its value. Every row must
+    have the label that this bank prints there, in the same letters as the other labels.</div></li>
   <li><div><strong>Compare the text.</strong> Every value must fit its label, both amounts and both names
     must be the same, and the date must fit the date inside an ACLEDA or WING ID.</div></li>
-  <li><div><strong>Decide.</strong> If the highest field score reaches the cut-off, the receipt is Edited.
-    If the text does not fit, a field was not found or the picture is too small, the result is Please
-    check. Otherwise it is Genuine.</div></li>
+  <li><div><strong>Decide.</strong> If the highest field score reaches the cut-off or a label was changed, the
+    receipt is Edited. If a row or the text does not fit, a field was not found or the picture is too small,
+    the result is Please check. Otherwise it is Genuine.</div></li>
 </ol>"""
 
 DATA_HTML = """
@@ -107,7 +109,7 @@ LIMITS_HTML = """
 <ul class="ui-lims">
   <li>All real receipts came from our own team, so accuracy on other people's receipts may be lower.</li>
   <li>Cannot catch a perfect edit, with the same font, colour and sharpness as the original.</li>
-  <li>Cannot read Khmer. It checks the pixels of a Khmer name or date, but not the text.</li>
+  <li>Cannot read Khmer. It checks the pixels of a Khmer name or date, but not the text or the labels.</li>
   <li>Cannot catch a receipt made from scratch, or a real receipt sent twice. The used-before warning
     covers the second case.</li>
   <li>Works only for the three layouts it was trained on. If a bank changes its font, the model needs

@@ -191,6 +191,16 @@ def test_value_in_the_same_item_as_its_label_can_go_on() -> None:
     assert fields["trx_id"].text == "6111 1111111" and fields["trx_id"].box[2] == 320
 
 
+def test_labels_with_a_wrong_letter_are_understood() -> None:
+    rows = [("Dare and Time:", "15-03-2026"), ("Transaction [D;", "111111126074ABCD"), ("Transaction Hash;", "a1b2c3d4"),
+            ("Fee;", "Free")]
+    items = [item("Transaction Detalls", 48, 36, 264, 60)]  # the title is not a label
+    for n, (label, value) in enumerate(rows):
+        items += [item(label, 21, 235 + 40 * n, 141, 255 + 40 * n), item(value, 239, 235 + 40 * n, 329, 255 + 40 * n)]
+    items.append(item("11;55.34 AM", 341, 235, 443, 255))
+    assert texts(items) == {"date": "15-03-2026 11;55.34 AM", "trx_id": "111111126074ABCD", "hash": "a1b2c3d4", "fee": "Free"}
+
+
 def test_small_amount_at_the_top_is_found() -> None:
     # "5.00 USD" is mostly letters without spaces, so amounts below 10 USD used to be skipped.
     assert find_fields(ABA_RECEIVED)["amount"].box == (242, 72, 607, 162)

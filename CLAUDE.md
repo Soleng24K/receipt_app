@@ -6,9 +6,9 @@ Read this before changing any code.
 ## What this project is
 
 A Streamlit app that checks whether a payment receipt screenshot (ABA, ACLEDA, WING) was edited.
-OCR finds the fields, a trained EfficientNet-B0 scores each field, text rules check that the text fits
-together, and SQLite stores every check and flags duplicates. University class project (M1), deadline
-around 20 December 2026.
+OCR finds the fields, a trained EfficientNet-B0 scores each field, the layout, group and text checks look if
+the labels and values fit together, and SQLite stores every check and flags duplicates. University class
+project (M1), deadline around 20 December 2026.
 
 ## Commands
 
@@ -25,8 +25,9 @@ python check_folder.py "C:/path/to/pictures"  # check a whole folder and count t
   file name, so keep the number prefixes (`1_History.py`, `2_Model.py`).
 - **All logic lives in `core/`.** Pages only build the UI and call `core/`.
   `core/` must not import `streamlit`, so it can be tested without the app.
-- `core/pipeline.py` runs one check from start to end: `ocr.py` finds the values, `preprocess.py` cuts
-  them, `detector.py` scores them, `text_rules.py` compares the text, `db.py` saves the check.
+- `core/pipeline.py` runs one check from start to end: `ocr.py` finds the values, `groups.py` checks the
+  labels and the rows, `preprocess.py` cuts the values, `detector.py` scores them, `text_rules.py` compares
+  the text, `db.py` saves the check.
 - Load the model once with `@st.cache_resource`; keep results across reruns in `st.session_state`.
 - Paths and constants live in `core/config.py` only. Do not hard-code them elsewhere.
 
@@ -56,22 +57,37 @@ a retrained model.
 The receipt cut-off is `RECEIPT_CUTOFF = 0.36` in `core/config.py`. It belongs to `rgb.pt`: v5
 training chose it on 9 real and 12 hand-edited receipts (`cutoff` in `runs_v5/rgb_aug/metrics.json`).
 **Always change the model file and the cut-off together.** Do not tune it on set 2, the final test.
-Every value the app reads is scored (`config.SCORED_FIELDS`): amounts, date, names, accounts, IDs, bank
-and hash. The model learned all of them.
+Every value the app reads is scored (`config.SCORED_FIELDS`): the value of every row, the big amount and the
+name at the top. The model learned all of them. It did **not** learn labels: it calls every label edited, so
+never give it a label.
 
 ## Three results
 
 | Result | When |
 |---|---|
-| **Edited** (red) | the model flags at least one value |
-| **Please check** (orange) | no value is flagged, but a text rule has a problem, a value of `config.MUST_FIND` was not found, a Khmer date is flagged, or the layout is not known. Also every picture less than `config.MIN_WIDTH` (700 px) wide |
+| **Edited** (red) | the model flags at least one value, or a label was changed |
+| **Please check** (orange) | no value is flagged, but a row, the layout or a text rule has a problem, a value of `config.MUST_FIND` was not found, a Khmer date is flagged, or the layout is not known. Also every picture less than `config.MIN_WIDTH` (700 px) wide |
 | **Genuine** (green) | nothing is flagged, every value of `config.MUST_FIND` was found, and no text rule has a problem |
 
 Never show the green result when a value was not found: nobody looked at it, so an edit can hide there.
 On pictures less than 700 px wide the model is wrong too often (at 60% of the size it flags 22 of 30 real
 receipts), so they are never Edited or Genuine. The app asks for the original screenshot.
 
-The text rules (`core/text_rules.py`) look at the words and numbers, not at the pixels. A problem is only
+### Layout and groups (`core/groups.py`)
+
+One row is one group: a label and its value. `config.ROW_LABELS` has the labels of all layouts we know, from
+top to bottom. A bank always prints the same labels in the same order and in the same letters.
+
+- A label the bank does not print, in letters of another size than the other labels: **Edited**.
+- Only one of these two signs, a value without a label, a label without a value, a missing or moved row, or a
+  changed title (ACLEDA, WING): **Please check**. It can also be a real layout that we do not know yet.
+- Labels in Khmer cannot be read, so they are not checked (OCR is less than 50% sure about them).
+
+When a real receipt of a new layout comes in, add its labels to `config.ROW_LABELS`.
+
+### Text rules (`core/text_rules.py`)
+
+The text rules look at the words and numbers, not at the pixels. A problem is only
 "Please check", because OCR can read a letter wrong. When a value cannot be read well, the rule is
 "not checked".
 
@@ -123,7 +139,7 @@ Create the table automatically on first run. Use parameterised queries only.
   Drive `runs_v5/rgb_aug/`). Final test on set 2: 37 of 37 edited receipts caught, 1 of 18 real ones
   flagged, but only 1 of 10 WING edits in pictures 900 px wide (see `model/MODEL_CARD.md`). Set 2 is
   used now: a new model needs new test receipts.
-- The app checks every value and has text rules since 28 Dec 2026. On the first set (30 real, 30 edited
+- The app checks every value and has layout, group and text checks since 28 Dec 2026. On the first set (30 real, 30 edited
   by hand) it marks 28 edited receipts Edited and 1 Please check, and 29 real ones Genuine and 1 Please
   check. The version before it caught 25. Run set 2 **one time** with this version and write the result
   in `model/MODEL_CARD.md`. Do not change the rules or the cut-off because of that result.

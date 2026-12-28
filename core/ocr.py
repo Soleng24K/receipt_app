@@ -29,6 +29,7 @@ import importlib.util
 import re
 import statistics
 from dataclasses import dataclass, replace
+from difflib import SequenceMatcher
 from typing import Any
 
 import numpy as np
@@ -146,8 +147,8 @@ def detect_layout(items: list[TextItem]) -> str | None:
 
 KHMER_DATE_TEXT = "Khmer date (not read)"
 
-_TRAILING = re.compile(r"[\s:#._\-]+$")
-_SEPARATORS = " \t:#._-"   # "_" too: OCR reads "Account No." as "Account No_"
+_TRAILING = re.compile(r"[\s:;#._\-]+$")
+_SEPARATORS = " \t:;#._-"   # "_" and ";" too: OCR reads "Account No." as "Account No_" and "Fee:" as "Fee;"
 
 
 def _label_pattern(label: str) -> re.Pattern[str]:
@@ -180,6 +181,20 @@ def _label_of(text: str) -> tuple[str, str] | None:
         if rest[0] in _SEPARATORS:
             return field, rest.lstrip(_SEPARATORS).strip()
     return None
+
+
+def alike(a: str, b: str) -> float:
+    """How much two labels are the same, from 0 to 1. Only the letters count."""
+    return SequenceMatcher(None, *(re.sub(r"[^a-z]", "", t.lower()) for t in (a, b))).ratio()
+
+
+def _label_like(text: str) -> tuple[str, str] | None:
+    """The field of a long label that OCR read with a wrong letter: "Transaction [D;" is "Transaction ID"."""
+    size = len(re.sub(r"[^a-z]", "", text.lower()))
+    near = [(alike(text, label), field) for field, labels in config.FIELD_LABELS.items() for label in labels
+            if size >= 6 and abs(len(re.sub(r"[^a-z]", "", label)) - size) <= 2]
+    score, field = max(near, default=(0, ""))
+    return (field, "") if score >= 0.85 else None
 
 
 def _mostly_numeric(text: str) -> bool:
@@ -223,6 +238,7 @@ def _find_labels(items: list[TextItem]) -> tuple[list[tuple[TextItem, str, str]]
     """
     used: set[int] = set()
     labels: list[tuple[TextItem, str, str]] = []
+    label_edge = 0.35 * max((i.box[2] for i in items), default=0)  # labels are printed at the left
     for i in sorted(range(len(items)), key=lambda k: (items[k].box[1], items[k].box[0])):
         if i in used:
             continue
@@ -239,7 +255,7 @@ def _find_labels(items: list[TextItem]) -> tuple[list[tuple[TextItem, str, str]]
             parts = [items[k] for k in run[:n]]
             joined = parts[0] if n == 1 else TextItem(
                 " ".join(p.text.strip() for p in parts), _union([p.box for p in parts]))
-            found = _label_of(joined.text)
+            found = _label_of(joined.text) or (_label_like(joined.text) if joined.box[0] < label_edge else None)
             if found is None or (n > 1 and found[1]):  # joined words must be all label
                 continue
             field, rest = found
@@ -272,6 +288,20 @@ def _value_near(label: TextItem, pool: list[TextItem]) -> list[TextItem]:
     return []
 
 
+def lines_below(items: list[TextItem], top: int) -> list[list[TextItem]]:
+    """The lines of an ACLEDA receipt between `top` and the footer, each from left to right."""
+    lines: list[list[TextItem]] = []
+    for item in sorted((i for i in items if i.box[1] >= top), key=lambda i: i.cy):
+        line = next((ln for ln in lines if _same_line(ln[0], item)), None)
+        if line is None:
+            lines.append([item])
+        else:
+            line.append(item)
+    footer = next((n for n, line in enumerate(lines)
+                   if any(word in " ".join(i.text for i in line) for word in config.ACLEDA_FOOTER)), len(lines))
+    return [sorted(line, key=lambda i: i.box[0]) for line in lines[:footer]]
+
+
 def _rows_by_order(pool: list[TextItem], top: int,
                    orders: tuple[tuple[str, ...], ...]) -> dict[str, list[TextItem]]:
     """Values of a receipt whose labels cannot be read (ACLEDA in Khmer), taken by row.
@@ -279,19 +309,8 @@ def _rows_by_order(pool: list[TextItem], top: int,
     Rows are the lines between `top` and the footer: the first item is the label, the rest is the
     value. Used only when the number of rows fits one of the orders; otherwise nothing is returned.
     """
-    lines: list[list[TextItem]] = []
-    for item in sorted((i for i in pool if i.box[1] >= top), key=lambda i: i.cy):
-        line = next((ln for ln in lines if _same_line(ln[0], item)), None)
-        if line is None:
-            lines.append([item])
-        else:
-            line.append(item)
     rows = []
-    for line in lines:
-        text = " ".join(i.text for i in line)
-        if any(word in text for word in config.ACLEDA_FOOTER):
-            break
-        row = sorted(line, key=lambda i: i.box[0])
+    for row in lines_below(pool, top):
         if len(row) == 1 and " " in row[0].text.strip():  # label and value read as one item
             value = row[0].text.split()[-1]
             row = [row[0], TextItem(value, _tail_box(row[0], value), row[0].confidence)]
