@@ -222,6 +222,6 @@ PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
 |---|---|
 | Model | v5 (one model, `rgb.pt`, cut-off 0.36). Final test: 37 of 37 edited receipts caught, 1 of 18 real ones flagged; weak on small WING pictures (see `model/MODEL_CARD.md`) |
 | OCR / field reading | Reads names, IDs, accounts, amounts and dates on all 14 layouts we collected, including ACLEDA in Khmer |
-| Layout, groups and text rules | Done. The app with the rules still has to run on the final test set |
+| Layout, groups and text rules | Done. Final test of the whole app: 37 of 37 edited receipts caught, but 8 of 18 real ones flagged (all 5 WING receipts, because of the fee, and 3 ACLEDA) and 2 Please check |
 | Database | Done (history, used-before warning) |
 | Streamlit pages | Done (Verify, History, Model) |

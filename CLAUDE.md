@@ -141,8 +141,10 @@ Create the table automatically on first run. Use parameterised queries only.
   used now: a new model needs new test receipts.
 - The app checks every value and has layout, group and text checks since 28 Dec 2026. On the first set (30 real, 30 edited
   by hand) it marks 28 edited receipts Edited and 1 Please check, and 29 real ones Genuine and 1 Please
-  check. The version before it caught 25. Run set 2 **one time** with this version and write the result
-  in `model/MODEL_CARD.md`. Do not change the rules or the cut-off because of that result.
+  check. The version before it caught 25. Set 2 was run **one time** with this version: 37 of 37 edited
+  receipts caught, but 8 of 18 real ones flagged (all 5 WING because of the fee, and 3 ACLEDA) and 2 Please
+  check (see `model/MODEL_CARD.md`). Do not run it again to tune, and do not change the rules or the cut-off
+  because of that result.
 - The app (OCR, preprocessing, detector, database, three pages) is on `main`
   (shared look in `ui.py`, end-to-end check in `core/pipeline.py`).
 - Field finding reads all 14 layouts we collected and the six v4 templates (`tests/ocr_samples/` holds
