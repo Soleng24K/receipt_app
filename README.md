@@ -55,7 +55,7 @@ was not found, or the picture is too small? ─────► PLEASE CHECK
 otherwise ───────────────────────────────────────► GENUINE
 ```
 
-The model scores every value the app reads. The 0.36 cut-off was chosen on 9 real and 12 hand-edited
+The model scores every value the app reads, except a WING fee that only says "Free". The 0.36 cut-off was chosen on 9 real and 12 hand-edited
 receipts.
 
 The model checks the values. The labels are checked by **layout and groups**: one row is one group, a label
@@ -106,6 +106,7 @@ receipt_app/
 ├── docs/
 │   ├── project_scope.md    # scope, features, out of scope
 │   ├── decisions.md        # important decisions and why
+│   ├── known_issues.md     # open problems to work on later
 │   └── progress/           # bi-weekly progress reports
 ├── tests/                  # checks that preprocessing matches training
 ├── .streamlit/config.toml  # theme
@@ -222,6 +223,6 @@ PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
 |---|---|
 | Model | v5 (one model, `rgb.pt`, cut-off 0.36). Final test: 37 of 37 edited receipts caught, 1 of 18 real ones flagged; weak on small WING pictures (see `model/MODEL_CARD.md`) |
 | OCR / field reading | Reads names, IDs, accounts, amounts and dates on all 14 layouts we collected, including ACLEDA in Khmer |
-| Layout, groups and text rules | Done. Final test of the whole app: 37 of 37 edited receipts caught, but 8 of 18 real ones flagged (all 5 WING receipts, because of the fee, and 3 ACLEDA) and 2 Please check |
+| Layout, groups and text rules | Done. Final test of the whole app: 37 of 37 edited receipts caught, but 8 of 18 real ones flagged (all 5 WING receipts, because of the fee, and 3 ACLEDA) and 2 Please check. The fee was fixed after this test |
 | Database | Done (history, used-before warning) |
 | Streamlit pages | Done (Verify, History, Model) |

@@ -89,6 +89,28 @@ def test_every_value_is_scored(tmp_path: Path) -> None:
     assert result.state == "GENUINE" and not result.warnings and [g.status for g in result.rows] == ["ok"] * 6
 
 
+WING = [("Transaction Details", (40, 30, 300, 52)), ("$8.50", (180, 100, 300, 140))] + [
+    item for n, (label, value) in enumerate([
+        ("Date and Time:", "15-03-2026 | 09:10:11 AM"), ("From Account:", "100 200 300"), ("Merchant Name:", "SOK DARA"),
+        ("Merchant ID:", "001112223"), ("Merchant Bank:", "ABA Bank"), ("Payment Amount:", "- $8.50"), ("Fee:", "Free"),
+        ("Transaction ID:", "111111126074ABCD"), ("Transaction Hash:", "a1b2c3d4")])
+    for item in ((label, (40, 200 + 40 * n, 200, 222 + 40 * n)), (value, (380, 200 + 40 * n, 560, 222 + 40 * n)))]
+
+
+@pytest.mark.parametrize("fee, scored", [("Free", False), ("Frec", False), ("$0.10", True), ("Free $0.10", True), ("Paid", True)])
+def test_fee_is_scored_only_when_it_is_not_the_word_free(tmp_path: Path, fee: str, scored: bool) -> None:
+    items = [(fee if text == "Free" else text, box) for text, box in WING]
+
+    def score(inputs: dict[str, np.ndarray]) -> dict[str, float]:  # the model marks every fee, also a real one
+        return {name: 0.62 if name == "fee" else 0.02 for name in inputs}
+    result = pipeline.verify_receipt(receipt_png(), reader=FakeReader(items), scorer=score, receipt_cutoff=0.36,
+                                     db_path=tmp_path / "r.db")
+    assert result.layout == "WING"
+    assert result.field("fee").text == fee and (result.field("fee").score is not None) == scored
+    assert result.result == ("EDITED" if scored else "GENUINE")
+    assert {"amount", "amount2", "date", "from_account", "trx_id", "hash"} <= {f.name for f in result.scored}
+
+
 def test_missing_value_means_please_check(tmp_path: Path) -> None:
     result = check([i for i in FULL if i[0] not in ("Transfer to", "SOK DARA")], tmp_path / "r.db")
     assert result.result == "GENUINE" and result.state == "CHECK" and result.missing == ["name_top"]

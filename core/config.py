@@ -76,6 +76,11 @@ FIELDS: dict[str, str] = {
 # the highest score of a name, an ID, a bank or a hash was 0.07 (exact boxes).
 SCORED_FIELDS: tuple[str, ...] = tuple(FIELDS)
 
+# Values that are not scored: the fee when it is only the word "Free". It is the same picture on every WING
+# receipt. The model learned it from pictures 904 px wide only, and on real screenshots 1,652 px wide it gives
+# 0.625 each time. A fee with a number is scored.
+NOT_SCORED_TEXT: dict[str, str] = {"fee": "Free"}
+
 # Values that every receipt of the bank has. When one is missing, the app says "Please check" and does
 # not show the green result, because an edit could hide in a value that nobody looked at.
 MUST_FIND: dict[str, tuple[str, ...]] = {

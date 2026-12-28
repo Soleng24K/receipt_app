@@ -97,7 +97,7 @@ boxes and every value. Two missing labels were added first (a changed name that 
 |---|---|---|---|
 | As they are | **v5** | **37 of 37** | **1 of 18** |
 | As they are, in the app before 28 Dec (OCR boxes, 5 fields) | v5 | 34 of 37 | 2 of 18 |
-| As they are, **in the app now** (OCR boxes, every value, text rules) | v5 | **37 of 37** | **8 of 18** (and 2 Please check) |
+| As they are, **in the app of 28 Dec, before the fee fix** (OCR boxes, every value, text rules) | v5 | **37 of 37** | **8 of 18** (and 2 Please check) |
 | | v4 | 30 of 37 | 7 of 18 |
 | All saved as the same JPEG | v5 | 35 of 37 | 0 of 18 |
 | All made 900 px wide, same JPEG | v5 | 28 of 37 | 1 of 18 |
@@ -112,7 +112,7 @@ ROC-AUC of v5 on the pictures as they are: 0.978 per value, 0.998 per receipt (v
   it did not find the big amount below 10 USD. Both are fixed now. We knew these 3 misses when we changed
   the app, so the new number on set 2 is a little optimistic. The two real receipts it flagged (both
   ACLEDA) score 0.43 and 0.44, close to the cut-off.
-- **The app now** was run one time on 28 Dec 2026 (`check_folder.py`). It catches every edit, but it wrongly
+- **The app of 28 Dec** (before the fee fix) was run one time (`check_folder.py`). It catches every edit, but it wrongly
   flags 8 of the 18 real receipts and says Please check for 2 more. Only 8 real receipts are Genuine.
   - All 5 real **WING** receipts are Edited because of the **fee** (0.625 on each one). The app before did not
     score the fee. On these pictures (1,652 px wide) every WING receipt, real or edited, is Edited, so
@@ -121,10 +121,14 @@ ROC-AUC of v5 on the pictures as they are: 0.978 per value, 0.998 per receipt (v
     know), `acleda_107` (0.632, name at the top) and `acleda_105` (0.395, second amount). `acleda_101` and
     `acleda_104` are Please check, because the app does not know all their labels.
   - **ABA** is right on every picture: 7 of 7 edited and 0 of 5 real ones flagged.
-  - The rules, the labels and the cut-off were not changed because of this result.
+  - The rules, the labels and the cut-off were not changed because of this result, except the WING fee below.
+- **The WING fee was fixed after the final test**: a fee that only says "Free" is not scored. We checked it on 44
+  other real WING receipts (1,652 px wide, not in set 1 or set 2): before the fix all 44 were Edited, now 39 are
+  Genuine, 3 Please check and 2 Edited, for other reasons (see `docs/known_issues.md`). The 20 WING pictures of
+  the first set give the same results as before. Set 2 was not run again, so its numbers are without the fix.
 - **3 of the 20 receipts were also in the training data** (`acleda_101`, `acleda_102`, `wing_105`).
   Without them v5 gets 31 of 31 and 0 of 15 as they are, 28 of 31 and 2 of 15 in the app before,
-  31 of 31 and 6 of 15 (and 1 Please check) in the app now, 29 of 31 and 0 of 15 as JPEG, and 24 of 31 and 1 of 15 at 900 px.
+  31 of 31 and 6 of 15 (and 1 Please check) in the app of 28 Dec, 29 of 31 and 0 of 15 as JPEG, and 24 of 31 and 1 of 15 at 900 px.
 - The edited ACLEDA pictures are larger than the real ones (about 1,280 px wide, against 790 to
   940 px), which may make them easier to tell apart. v5 does not simply mark large pictures: it
   flagged only 9 of the 170 unedited values.
@@ -143,7 +147,8 @@ Earlier runs on synthetic receipts, for reference:
 
 - **The app flags too many real receipts.** On the final test it marked 8 of 18 real receipts as Edited: all 5
   WING receipts, because of the fee, and 3 of 8 ACLEDA receipts. The model with exact boxes flagged 1 of 18.
-  An Edited result on a WING or ACLEDA receipt must be checked in the bank app.
+  An Edited result on a WING or ACLEDA receipt must be checked in the bank app. The fee is fixed since then; the
+  other open problems are in `docs/known_issues.md`.
 - All real receipts come from our own team, and the check set is small. Test it on receipts from
   other people.
 - A perfect edit (same font, colour and sharpness as the original) cannot be seen in the picture. An example

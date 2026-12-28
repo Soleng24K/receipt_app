@@ -59,7 +59,7 @@ training chose it on 9 real and 12 hand-edited receipts (`cutoff` in `runs_v5/rg
 **Always change the model file and the cut-off together.** Do not tune it on set 2, the final test.
 Every value the app reads is scored (`config.SCORED_FIELDS`): the value of every row, the big amount and the
 name at the top. The model learned all of them. It did **not** learn labels: it calls every label edited, so
-never give it a label.
+never give it a label. One value is not scored: the fee when it only says "Free" (`config.NOT_SCORED_TEXT`).
 
 ## Three results
 
@@ -143,7 +143,7 @@ Create the table automatically on first run. Use parameterised queries only.
   by hand) it marks 28 edited receipts Edited and 1 Please check, and 29 real ones Genuine and 1 Please
   check. The version before it caught 25. Set 2 was run **one time** with this version: 37 of 37 edited
   receipts caught, but 8 of 18 real ones flagged (all 5 WING because of the fee, and 3 ACLEDA) and 2 Please
-  check (see `model/MODEL_CARD.md`). Do not run it again to tune, and do not change the rules or the cut-off
+  check (see `model/MODEL_CARD.md`). The WING fee was fixed after it. Do not run it again to tune, and do not change the rules or the cut-off
   because of that result.
 - The app (OCR, preprocessing, detector, database, three pages) is on `main`
   (shared look in `ui.py`, end-to-end check in `core/pipeline.py`).
@@ -153,4 +153,5 @@ Create the table automatically on first run. Use parameterised queries only.
   ACLEDA receipts in Khmer are read by row order (`KHMER_ACLEDA_ROWS`): EasyOCR cannot read Khmer.
 - `data/demo/` is empty. The old synthetic receipts have random fonts and names, so the app now says
   Edited or Please check for them.
-- Decisions so far are recorded in `docs/decisions.md`. Add new ones there.
+- Decisions so far are recorded in `docs/decisions.md`. Add new ones there. Open problems are in
+  `docs/known_issues.md`.

@@ -122,6 +122,12 @@ def open_image(data: bytes) -> Image.Image:
     return preprocess.to_rgb(image)
 
 
+def _not_scored(name: str, text: str) -> bool:
+    """Is this a value from config.NOT_SCORED_TEXT, like the fee "Free"? OCR can read a letter wrong."""
+    word = config.NOT_SCORED_TEXT.get(name)
+    return word is not None and not any(c.isdigit() for c in text) and ocr.alike(text, word) >= config.LABEL_ALIKE
+
+
 def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: float,
                    db_path: Path | None = None,
                    on_step: Callable[[str], None] | None = None) -> CheckResult:
@@ -140,7 +146,7 @@ def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: 
     rows = groups.find_groups(image, items, layout)
     fields = {**fields, **groups.new_values(rows, fields)}
     fields = {name: fields[name] for name in config.FIELDS if name in fields}
-    to_score = {name: f.box for name, f in fields.items() if name in config.SCORED_FIELDS}
+    to_score = {name: f.box for name, f in fields.items() if name in config.SCORED_FIELDS and not _not_scored(name, f.text)}
     if not {"amount", "date", "from_account", "to_account"} & set(to_score):
         raise ReceiptError("The app could not find the amount, date or account numbers on this "
                            "receipt. Make sure this is a full screenshot from ABA, ACLEDA or WING.")
