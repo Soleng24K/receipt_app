@@ -234,6 +234,39 @@ def test_khmer_acleda_receipts_are_read_by_row_order() -> None:
     assert paid["amount"].text == "24.50 $"  # not the number in the logo
 
 
+def test_khmer_acleda_orders_with_the_same_number_of_rows() -> None:
+    start = ["CHAN BOPHA", "010 111 222 (4nun)", "-24.50 #448", "SOK DARA"]  # 8 rows each: the values show which one it is
+    rate = find_fields(khmer_receipt([*start, "98,000 iBnu", ":1 #448 4,000 iBnu", "60051111111", "98 n{1"]))
+    assert rate["amount2"].text == "98,000 iBnu" and rate["exchange_rate"].text.startswith("1 #448")
+    account = find_fields(khmer_receipt([*start, "097 111 2222 (4ou1)", "98,000 iBnu", "60051111111", "98 n{1"]))
+    assert account["to_account"].text.startswith("097") and account["amount2"].text == "98,000 iBnu"
+    for paid in (rate, account):
+        assert paid["sender"].text == "CHAN BOPHA" and paid["from_account"].text.startswith("010")
+        assert paid["debit"].text == "-24.50 #448" and paid["receiver"].text == "SOK DARA"
+        assert paid["trx_id"].text == "60051111111" and paid["date"].text == KHMER_DATE_TEXT
+    khqr = find_fields(khmer_receipt(["a1b2c3d4", "98 n{1", *start, "ABA Bank", "20260315091011123"]))
+    assert khqr["trx_id"].text == "a1b2c3d4" and khqr["sender"].text == "CHAN BOPHA" and khqr["bank"].text == "ABA Bank"
+
+
+def test_khmer_acleda_received_by_khqr() -> None:
+    found = find_fields(khmer_receipt(["a1b2c3d4", "98 n{1", "CHAN BOPHA", "010 111 222 (4nun)", "+24.50 #Q48", "SOK DARA",
+                                       "097***222 (4ou1)", "ABA Bank", "20260315091011123"]))
+    assert {k: found[k].text for k in ("trx_id", "receiver", "amount2", "sender", "bank", "id2")} == {
+        "trx_id": "a1b2c3d4", "receiver": "CHAN BOPHA", "amount2": "+24.50 #Q48", "sender": "SOK DARA", "bank": "ABA Bank",
+        "id2": "20260315091011123"}
+    assert found["to_account"].text.startswith("010") and found["from_account"].text.startswith("097***")
+
+
+def test_text_in_the_footer_is_not_a_value() -> None:
+    top = [item("Transaction Details", 60, 40, 240, 66), item("$8.50", 155, 125, 273, 167),
+           item("Date and Time:", 30, 270, 130, 290), item("15-03-2026 09.10.11 AM", 270, 270, 470, 290)]
+    footer = [item("DISCLAIMER: This document is for information", 29, 1139, 433, 1154),
+              item("Bank (Cambodia) Plc: call us", 29, 1221, 303, 1241)]
+    bank = [item("Recipient Bank:", 30, 316, 140, 336), item("ABA Bank", 270, 316, 340, 336)]
+    assert "bank" not in find_fields(top + footer)
+    assert find_fields(top + bank + footer)["bank"].text == "ABA Bank"
+
+
 def test_name_line_is_cut_into_label_and_name() -> None:
     image = Image.new("RGB", (900, 120), "white")
     font, draw = ImageFont.load_default(size=36), ImageDraw.Draw(image)
@@ -249,3 +282,24 @@ def test_name_line_is_cut_into_label_and_name() -> None:
     label, name = read_text(Reader(), image)
     assert (label.text, name.text) == ("Received from", "SOK DARA")
     assert end - 3 <= label.box[2] <= end + 3 and abs(name.box[0] - x0) <= 3 and name.box[2] == x1 + 5
+
+
+def test_account_belongs_to_the_person_above_it() -> None:
+    def rows(*labels: str) -> dict[str, str]:
+        values = {"Paid From": "SOK DARA", "Receiver": "CHAN BOPHA", "Debit Amount": "-8.50 USD", "Amount": "8.50 USD"}
+        found, account = [], iter(("010 111 222", "097 111 222"))
+        for n, label in enumerate(labels):
+            value = next(account) if label == "Account No." else values[label]
+            found += [item(label, 40, 100 + 50 * n, 180, 122 + 50 * n), item(value, 320, 100 + 50 * n, 520, 122 + 50 * n)]
+        return texts(found)
+
+    paid = rows("Paid From", "Account No.", "Debit Amount", "Receiver", "Amount")
+    assert paid["from_account"] == "010 111 222" and "to_account" not in paid and paid["debit"] == "-8.50 USD"
+    received = rows("Receiver", "Account No.", "Amount", "Paid From", "Account No.")
+    assert (received["to_account"], received["from_account"]) == ("010 111 222", "097 111 222")
+
+
+def test_a_field_knows_how_sure_ocr_was() -> None:
+    fields = find_fields([item("Receiver", 40, 100, 180, 122), TextItem("SOK", (320, 100, 380, 122), 0.9),
+                          TextItem("8 n", (390, 100, 430, 122), 0.1)])
+    assert fields["receiver"].confidence == 0.1

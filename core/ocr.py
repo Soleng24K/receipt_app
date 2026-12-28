@@ -62,6 +62,7 @@ class Field:
     name: str
     text: str
     box: Box
+    confidence: float = 1.0  # how sure OCR was about the text
 
 
 def ocr_problem() -> str | None:
@@ -254,7 +255,7 @@ def _find_labels(items: list[TextItem]) -> tuple[list[tuple[TextItem, str, str]]
         for n in range(len(run), 0, -1):
             parts = [items[k] for k in run[:n]]
             joined = parts[0] if n == 1 else TextItem(
-                " ".join(p.text.strip() for p in parts), _union([p.box for p in parts]))
+                " ".join(p.text.strip() for p in parts), _union([p.box for p in parts]), min(p.confidence for p in parts))
             found = _label_of(joined.text) or (_label_like(joined.text) if joined.box[0] < label_edge else None)
             if found is None or (n > 1 and found[1]):  # joined words must be all label
                 continue
@@ -319,12 +320,15 @@ def _rows_by_order(pool: list[TextItem], top: int,
         return {}
     fitting = [order for order in orders if len(order) == len(rows)]
 
-    def fits(order: tuple[str, ...]) -> bool:  # account numbers have the currency in brackets, amounts do not
+    def is_account(text: str) -> bool:  # "010 111 222 (USD)", "097***222" or "010 111 222"
+        return "(" in text or re.search(r"\d{3}[ *]+\d{3}", text) is not None
+
+    def wrong(order: tuple[str, ...]) -> int:  # how many accounts and amounts are not in the right row
         texts = {name: " ".join(i.text for i in row[1:]) for name, row in zip(order, rows)}
-        return all(("(" in text) == name.endswith("account") for name, text in texts.items()
+        return sum(is_account(text) != name.endswith("account") for name, text in texts.items()
                    if name.endswith("account") or name in ("amount2", "debit"))
 
-    order = next((o for o in fitting if fits(o)), fitting[0] if fitting else ())
+    order = min(fitting, key=wrong, default=())
     return {name: row[1:] for name, row in zip(order, rows)}
 
 
@@ -392,24 +396,32 @@ def find_fields(items: list[TextItem]) -> dict[str, Field]:
 
     def take(name: str, parts: list[TextItem]) -> None:
         text = " ".join(p.text.strip() for p in parts).lstrip(":").strip()  # Khmer rows: ":751 863"
-        fields[name] = Field(name, text, _union([p.box for p in parts]))
+        fields[name] = Field(name, text, _union([p.box for p in parts]), min(p.confidence for p in parts))
         for p in parts:
             if p in pool:
                 pool.remove(p)
 
     def take_rest(name: str, label: TextItem, rest: str) -> None:
         """A value in the same item as its label ("Trx ID: 1029"). It can go on in the next item."""
-        take(name, [TextItem(rest, _tail_box(label, rest)), *_join_line(label, pool)[1:]])
+        take(name, [TextItem(rest, _tail_box(label, rest), label.confidence), *_join_line(label, pool)[1:]])
+
+    footer = min((i.box[1] for i in items if any(word in i.text.lower() for word in config.FOOTER_WORDS)), default=None)
+    labels = [lb for lb in labels if footer is None or lb[0].box[1] < footer]  # "Bank (Cambodia) Plc" is not a row
 
     hero = _hero_amount(items)
     if hero is not None and hero in pool:
         take("amount", _join_line(hero, pool))
 
+    person = ""  # the last "Receiver" or "Paid From" above the row
     for label_item, name, rest in sorted(labels, key=lambda lb: (lb[0].box[1], lb[0].box[0])):
+        if name in ("sender", "receiver"):
+            person = name
         if name == "amount" and "amount" in fields:
             name = "amount2"
-        if name == "account":  # "Account No." without from / to: receiver first, then payer
-            name = "from_account" if "to_account" in fields else "to_account"
+        if name == "account":  # "Account No." without from / to: it belongs to the person above it
+            name = {"sender": "from_account", "receiver": "to_account"}.get(person, "")
+            if not name or name in fields:  # no person: receiver first, then payer
+                name = "from_account" if "to_account" in fields else "to_account"
         if name == "trx_id" and "trx_id" in fields:
             name = "id2"
         if name in fields:

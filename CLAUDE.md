@@ -42,6 +42,7 @@ If the app prepares images differently, the model gives wrong answers **without 
 | ELA | re-save as JPEG at **quality 90**, absolute difference, multiply by **20**, clip to 0–255 |
 | ELA is computed on | the **full** image, **before** cropping |
 | Field box | OCR box **tightened to the ink** (`ink_box`: look 4 px around it; ink = differs > 40 from the median of the border pixels) |
+| Start of the box | after the ":" that ACLEDA prints before a value, and with the whole "-" before a WING amount (`value_box`), like the training boxes |
 | Padding | 10 px × (image width / 1200), not rounded; then the corners are cut with **`int()`** (not `round()`) and clamped to the image; same box cut from RGB and ELA |
 | Crop size | `fit()`: **128 high × 512 wide**, scale = min(128/h, 512/w), sizes cut with `int()`, Pillow bilinear, pasted at the **left edge, centred vertically**; fill: RGB = crop pixel (1, 1), ELA = black |
 | Input | RGB (3) then ELA (3), each normalised with ImageNet mean/std. The v5 model reads the **RGB channels only** |
@@ -81,6 +82,7 @@ top to bottom. A bank always prints the same labels in the same order and in the
 - A label the bank does not print, in letters of another size than the other labels: **Edited**.
 - Only one of these two signs, a value without a label, a label without a value, a missing or moved row, or a
   changed title (ACLEDA, WING): **Please check**. It can also be a real layout that we do not know yet.
+- A long ACLEDA "Purpose" goes on on a second line without a label. That line is fine and is scored too.
 - Labels in Khmer cannot be read, so they are not checked (OCR is less than 50% sure about them).
 
 When a real receipt of a new layout comes in, add its labels to `config.ROW_LABELS`.
@@ -94,7 +96,8 @@ The text rules look at the words and numbers, not at the pixels. A problem is on
 1. Every value fits its label: "14.50 $" is not a transaction ID (`fits_label`).
 2. ABA: the two letters in the circle are the first letters of the name at the top.
 3. The big amount at the top is the same as the amount in the rows.
-4. The name at the top is also in the rows (ACLEDA, and ABA receipts with "Received from").
+4. The name at the top is also in the rows (ACLEDA, and ABA receipts with "Received from"). Names that OCR could
+   not read (`config.NAME_READABLE`), like a name in Khmer, are not compared.
 5. ACLEDA and WING write the day of the payment inside the ID, and it is the same as the date:
 
 | ID | Where the day is |
@@ -147,7 +150,7 @@ Create the table automatically on first run. Use parameterised queries only.
   because of that result.
 - The app (OCR, preprocessing, detector, database, three pages) is on `main`
   (shared look in `ui.py`, end-to-end check in `core/pipeline.py`).
-- Field finding reads all 14 layouts we collected and the six v4 templates (`tests/ocr_samples/` holds
+- Field finding reads the 14 layouts we collected first, 6 more from new real receipts, and the six v4 templates (`tests/ocr_samples/` holds
   EasyOCR output for each of the six).
   Layouts are recognised by label words, because the bank names on synthetic receipts are random.
   ACLEDA receipts in Khmer are read by row order (`KHMER_ACLEDA_ROWS`): EasyOCR cannot read Khmer.

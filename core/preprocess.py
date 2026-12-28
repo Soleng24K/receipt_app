@@ -1,6 +1,7 @@
 """ELA image and field cropping, the same way as in training (model v5).
 
 - ela_image(image) -> ELA computed on the FULL image
+- value_box(image, box, sign) -> the OCR box without the ":" in front of the value, and with the whole "-"
 - ink_box(image, box) -> the OCR box tightened to the text (OCR boxes are loose)
 - crop_box(image, box) -> the area cut out for the model: ink box + padding, inside the image
 - fit(crop, fill) -> crop resized to 128 x 512 without stretching (same as make_data.py)
@@ -69,6 +70,52 @@ def ink_box(image: Image.Image, box: tuple, pad: int = config.INK_PAD_PX,
     if len(xs) == 0:
         return box
     return (x0 + int(xs.min()), y0 + int(ys.min()), x0 + int(xs.max()) + 1, y0 + int(ys.max()) + 1)
+
+
+def value_box(image: Image.Image, box: Box, sign: bool = False) -> Box:
+    """Move the left side of an OCR box to where the value starts in the training boxes.
+
+    ACLEDA prints ": value" and OCR sometimes takes the ":" with it. The training boxes never have it inside.
+    WING prints "- $8.50" and OCR often leaves the "-" out or cuts through it. The training boxes have all of
+    it. So with `sign` (amounts) the box also takes the "-" to the left of the number.
+    """
+    x0, y0, x1, y1 = (int(v) for v in ink_box(image, box))
+    height = y1 - y0
+    start = max(0, x0 - int(1.2 * height)) if sign else x0  # how far to look to the left
+    if height < 5 or x1 - start < 5:
+        return box
+    grey = np.asarray(image.crop((start, y0, x1, y1)).convert("L")).astype(np.int16)
+    edge = np.concatenate([grey[0], grey[-1], grey[:, 0], grey[:, -1]])
+    ink = np.abs(grey - np.median(edge)) > config.INK_THRESHOLD
+    letters = _pieces(ink.any(axis=0))
+    first = next((n for n, (_, end) in enumerate(letters) if start + end > x0), None)
+    if first is None:
+        return box
+
+    def parts(n: int) -> list[int]:  # the heights of the parts of a letter: two dots for ":", one line for "-"
+        return [b - a for a, b in _pieces(ink[:, letters[n][0]:letters[n][1]].any(axis=1))]
+
+    left, right = letters[first]
+    if len(parts(first)) == 2 and max(*parts(first), right - left) <= 0.3 * height and first + 1 < len(letters):
+        return start + letters[first + 1][0], box[1], box[2], box[3]
+    if not sign:
+        return box
+    if start + left < x0 and left > 0:  # OCR cut through the first letter
+        x0 = start + left
+    before = first - 1
+    if (before >= 0 and letters[before][0] > 0 and left - letters[before][1] <= 0.6 * height
+            and len(parts(before)) == 1 and parts(before)[0] <= 0.25 * height):
+        x0 = start + letters[before][0]
+    return min(x0, box[0]), box[1], box[2], box[3]
+
+
+def _pieces(filled: np.ndarray) -> list[tuple[int, int]]:
+    """(start, end) of every run of True values."""
+    at = np.flatnonzero(filled)
+    if not len(at):
+        return []
+    cuts = np.flatnonzero(np.diff(at) > 1)
+    return [(int(a), int(b) + 1) for a, b in zip([at[0], *at[cuts + 1]], [*at[cuts], at[-1]])]
 
 
 def field_padding(image_width: int) -> float:

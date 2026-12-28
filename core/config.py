@@ -32,6 +32,7 @@ INK_PAD_PX = 4            # ink_box(): look this far around the OCR box for the 
 INK_THRESHOLD = 40        # ink_box(): a pixel is ink if it differs from the edge median by more
 FIELD_PAD_PX = 10         # padding around the tightened box, in pixels at the reference width
 PAD_REF_WIDTH = 1200      # padding = FIELD_PAD_PX * image_width / PAD_REF_WIDTH (not rounded)
+SIGNED_FIELDS = ("amount2", "debit")  # rows with a "-" or "+" in front. value_box() looks for it
 CROP_H = 128
 CROP_W = 512
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
@@ -92,8 +93,8 @@ MUST_FIND: dict[str, tuple[str, ...]] = {
 # Words printed next to each field on the receipt (lower case). Longer phrases win over shorter ones,
 # so "to account" is not mistaken for "account". Tuned on the demo receipts in data/demo/.
 # - "amount2" has no labels of its own: the second amount found becomes amount2 (see core/ocr.py).
-# - "account" is an account label that does not say from or to ("Account No." on ACLEDA): the
-#   first one on the receipt is the receiver's (to_account), the next the payer's (from_account).
+# - "account" is an account label that does not say from or to ("Account No." on ACLEDA): it belongs
+#   to the person in the row above it, the receiver (to_account) or the payer (from_account).
 # - "trx_id" is the first ID on the receipt and is used for the used-before check. A reference number
 #   counts when it comes first. The next ID on the receipt becomes "id2".
 FIELD_LABELS: dict[str, tuple[str, ...]] = {
@@ -112,14 +113,14 @@ FIELD_LABELS: dict[str, tuple[str, ...]] = {
     "merchant_id": ("merchant id", "consumer id"),
     "sender": ("sender", "paid from", "payer"),
     "receiver": ("receiver", "recipient name", "merchant name", "seller"),
-    "bank": ("bank", "from bank", "merchant bank"),
+    "bank": ("bank", "from bank", "merchant bank", "recipient bank"),
     "name_top": ("transfer to", "received from", "paid by"),
     "external_id": ("external #",),
     "fee": ("fee",),
     "total": ("total",),
     "exchange_rate": ("exchange rate",),
     "outlet": ("outlet",),
-    "remark": ("remark",),
+    "remark": ("remark", "purpose"),
 }
 
 # Values that are words, so they are also taken when they have no digit in them.
@@ -141,13 +142,18 @@ ROW_LABELS: dict[str, tuple[tuple[str, ...], ...]] = {
     "ACLEDA": (
         ("External Txn Ref", "Date", "Receiver", "Account No.", "Amount", "Paid From", "Account No.", "From Bank",
          "Reference No."),
+        ("External Txn Ref", "Date", "Receiver", "Account No.", "Amount", "Paid From", "Account No.", "From Bank",
+         "Purpose", "Reference No."),
         ("Receiver", "Account No.", "Amount", "Paid From", "Account No.", "Exchange Rate", "Reference No.", "Date"),
         ("Receiver", "Account No.", "Amount", "Paid From", "Account No.", "Reference No.", "Date"),
+        ("Paid From", "Account No.", "Debit Amount", "Receiver", "Amount", "Reference No.", "Date"),
     ),
     "WING": (
         ("Date and Time", "From Account", "Merchant Name", "Merchant ID", "Merchant Bank", "Payment Amount", "Fee",
          "Transaction ID", "Transaction Hash"),
         ("Date and Time", "From Account", "Recipient Name", "Recipient Account", "Amount", "Fee", "Transaction ID"),
+        ("Date and Time", "From Account", "Recipient Name", "Recipient Account", "Recipient Bank", "Payment Amount", "Fee",
+         "Transaction ID", "Transaction Hash"),
         ("Date and Time", "Amount", "Fee", "Total", "Transaction ID"),
     ),
 }
@@ -156,18 +162,26 @@ TITLES: dict[str, tuple[str, ...]] = {
     "ACLEDA": ("Transaction KHQR from", "Transaction QR from"),
     "WING": ("Transaction Details",),
 }
+TWO_LINE_LABELS = ("Purpose",)  # a long value of these goes on on a second line, close under the first one
+TWO_LINE_GAP = 0.85       # the second line is less than this many rows below the first one (0.7 on our receipts)
 LABEL_ALIKE = 0.75        # how much of a label must be the same letters. OCR can read a letter or two wrong
 LABEL_READABLE = 0.5      # OCR is less sure than this about labels in Khmer (0.49 at most on our receipts)
 LABEL_READABLE_IN_KHMER = 0.8  # the same for receipts where all labels are in Khmer. Higher, to be on the safe side
+NAME_READABLE = 0.2       # OCR is less sure than this about names in Khmer (0.12 at most). Latin names have 0.26 or more
 LABEL_SIZE_DIFFERENCE = 0.1  # letters of a label differ by 1 pixel at most on our real receipts
 FOOTER_WORDS = ("call center", "disclaimer")  # lines below the rows
+ROWS_ABOVE = 1.25         # a line this many rows above the first known label can be a row. WING logos are at 1.4
 
 # ACLEDA receipts in Khmer: EasyOCR cannot read Khmer, so their labels are never found. The value
-# rows below the big amount are always in one of these orders.
+# rows below the big amount are always in one of these orders. Some have the same number of rows; then the
+# values show which one it is (core/ocr.py, _rows_by_order).
 KHMER_ACLEDA_ROWS: tuple[tuple[str, ...], ...] = (
     ("receiver", "to_account", "amount2", "sender", "from_account", "trx_id", "date"),    # received (QR)
     ("sender", "from_account", "debit", "receiver", "amount2", "trx_id", "date"),         # paid (QR)
     ("trx_id", "date", "sender", "from_account", "debit", "receiver", "bank", "id2"),     # paid (KHQR)
+    ("sender", "from_account", "debit", "receiver", "amount2", "exchange_rate", "trx_id", "date"),  # paid in another currency
+    ("sender", "from_account", "debit", "receiver", "to_account", "amount2", "trx_id", "date"),     # transfer to an account
+    ("trx_id", "date", "receiver", "to_account", "amount2", "sender", "from_account", "bank", "id2"),  # received (KHQR)
 )
 # The lines at the bottom of an ACLEDA receipt (call center). The rows end above them.
 ACLEDA_FOOTER = ("24/7", "023 994 444", "015 999 233")

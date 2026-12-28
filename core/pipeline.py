@@ -145,7 +145,8 @@ def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: 
     fields = ocr.find_fields(items)
     rows = groups.find_groups(image, items, layout)
     fields = {**fields, **groups.new_values(rows, fields)}
-    fields = {name: fields[name] for name in config.FIELDS if name in fields}
+    fields = {name: replace(fields[name], box=preprocess.value_box(image, fields[name].box, name in config.SIGNED_FIELDS))
+              for name in config.FIELDS if name in fields}
     to_score = {name: f.box for name, f in fields.items() if name in config.SCORED_FIELDS and not _not_scored(name, f.text)}
     if not {"amount", "date", "from_account", "to_account"} & set(to_score):
         raise ReceiptError("The app could not find the amount, date or account numbers on this "
@@ -168,8 +169,8 @@ def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: 
         result = detector.EDITED
 
     step("Comparing the text")
-    rules = text_rules.check_text(layout, {name: f.text for name, f in fields.items()},
-                                  ocr.find_circle(items, fields))
+    rules = text_rules.check_text(layout, {name: f.text for name, f in fields.items()}, ocr.find_circle(items, fields),
+                                  [name for name, f in fields.items() if f.confidence < config.NAME_READABLE])
     missing = [name for name in config.MUST_FIND.get(layout or "", ())
                if name not in fields and not (name == "amount2" and "debit" in fields)]
 

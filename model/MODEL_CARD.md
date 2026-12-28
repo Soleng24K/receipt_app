@@ -126,6 +126,18 @@ ROC-AUC of v5 on the pictures as they are: 0.978 per value, 0.998 per receipt (v
   other real WING receipts (1,652 px wide, not in set 1 or set 2): before the fix all 44 were Edited, now 39 are
   Genuine, 3 Please check and 2 Edited, for other reasons (see `docs/known_issues.md`). The 20 WING pictures of
   the first set give the same results as before. Set 2 was not run again, so its numbers are without the fix.
+- **More fixes for WING and ACLEDA, on the same day**: new layouts, and values are cut like the training boxes (after the
+  ":" and with the whole "-"). Real receipts that are not in set 1 or set 2, in the app before and after these fixes:
+
+  | Real receipts | | Edited | Please check | Genuine |
+  |---|---|---|---|---|
+  | 44 WING | before (with the fee fix) | 2 | 3 | 39 |
+  | | **now** | **1** | **0** | **43** |
+  | 60 ACLEDA | before | 15 | 4 | 41 |
+  | | **now** | **15** | **0** | **45** |
+
+  We looked at these receipts when we made the fixes, so the numbers are optimistic. All that is left comes from the
+  model. The first set gives the same result as before for all 60 pictures. Set 2 was not run again.
 - **3 of the 20 receipts were also in the training data** (`acleda_101`, `acleda_102`, `wing_105`).
   Without them v5 gets 31 of 31 and 0 of 15 as they are, 28 of 31 and 2 of 15 in the app before,
   31 of 31 and 6 of 15 (and 1 Please check) in the app of 28 Dec, 29 of 31 and 0 of 15 as JPEG, and 24 of 31 and 1 of 15 at 900 px.
@@ -147,8 +159,9 @@ Earlier runs on synthetic receipts, for reference:
 
 - **The app flags too many real receipts.** On the final test it marked 8 of 18 real receipts as Edited: all 5
   WING receipts, because of the fee, and 3 of 8 ACLEDA receipts. The model with exact boxes flagged 1 of 18.
-  An Edited result on a WING or ACLEDA receipt must be checked in the bank app. The fee is fixed since then; the
-  other open problems are in `docs/known_issues.md`.
+  The fee is fixed since then, but the model still marks 15 of 60 other real ACLEDA receipts, most often the name at
+  the top or an amount. An Edited result on an ACLEDA receipt must be checked in the bank app. The open problems are
+  in `docs/known_issues.md`.
 - All real receipts come from our own team, and the check set is small. Test it on receipts from
   other people.
 - A perfect edit (same font, colour and sharpness as the original) cannot be seen in the picture. An example

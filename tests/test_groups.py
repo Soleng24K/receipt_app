@@ -52,6 +52,23 @@ def test_all_rows_of_a_real_receipt_are_right() -> None:
     assert layout_problems(items, groups, "WING") == []
 
 
+def test_wing_transfer_to_another_bank() -> None:
+    rows = [("Date and Time:", "15-03-2026 | 09:10:11 AM"), ("From Account:", "100 200 300"), ("Recipient Name:", "SOK DARA"),
+            ("Recipient Account:", "001 222 333"), ("Recipient Bank:", "ABA Bank"), ("Payment Amount:", "- $8.50"), ("Fee:", "Free"),
+            ("Transaction ID:", "111111126074ABCD"), ("Transaction Hash:", "a1b2c3d4")]
+    image, items = receipt(rows)
+    groups = find_groups(image, items, "WING")
+    assert statuses(groups) == [OK] * 9 and layout_problems(items, groups, "WING") == []
+
+
+def test_logo_above_the_rows_is_not_a_label() -> None:
+    image, items = receipt(list(VALUES.items()))
+    logo = TextItem("SAMPLE BANK", (42, 107, 130, 125), 1.0)  # in the circle, 1.4 rows above the first label
+    assert statuses(find_groups(image, [*items, logo], "WING")) == [OK] * 9
+    [group] = [g for g in find_groups(*receipt(changed("Date and Time:", "Vra"), big="Vra"), "WING") if g.status != OK]
+    assert (group.status, group.expected) == (EDITED, "Date and Time")  # a changed first label is still found
+
+
 def test_changed_label_with_other_letters_is_edited() -> None:
     [group] = [g for g in find_groups(*receipt(changed("Merchant ID:", "Vra"), big="Vra"), "WING") if g.status != OK]
     assert (group.status, group.label, group.expected) == (EDITED, "Vra", "Merchant ID")
@@ -132,3 +149,34 @@ def test_top_group_holds_the_amount_and_the_lines_next_to_it() -> None:
 def test_every_label_has_a_field() -> None:
     labels = {label for layouts in config.ROW_LABELS.values() for rows in layouts for label in rows if label}
     assert all(ocr._label_of(label) for label in labels)
+
+
+KHQR = [("External Txn Ref", "a1b2c3d4"), ("Date", "15-Mar-2026 09.10 AM"), ("Receiver", "CHAN BOPHA"), ("Account No.", "010 111 222 (USD)"),
+        ("Amount", "+8.50 USD"), ("Paid From", "SOK DARA"), ("Account No.", "097 111 222 (USD)"), ("From Bank", "ABA Bank"),
+        ("Purpose", "SAMPLE TEXT"), ("Reference No.", "20260315091011123")]
+
+
+def test_acleda_purpose_can_have_two_lines() -> None:
+    def check(rows: list[tuple[str, str]], lines: int, gap: int = 30) -> list[Group]:
+        """The Purpose row gets `lines` more lines, `gap` px under each other. The other rows are 45 px apart."""
+        image, items = receipt([*rows[:-1], *[("", "")] * lines, rows[-1]], title="Transaction KHQR from")
+        [(x0, y0, x1, y1)] = [i.box for i in items if i.text == "SAMPLE TEXT"]
+        items += [TextItem("1234 MORE", (x0, y0 + gap * n, x1, y1 + gap * n), 0.95) for n in range(1, lines + 1)]
+        found = find_groups(image, items, "ACLEDA")
+        if lines < 2 and gap < 45:
+            assert layout_problems(items, found, "ACLEDA") == []
+        return found
+
+    assert statuses(check(KHQR, 0)) == [OK] * 10
+    groups = check(KHQR, 1)
+    assert statuses(groups) == [OK] * 11 and new_values(groups, {})["other"].text == "1234 MORE"  # the model scores it too
+    assert PROBLEM in statuses(check(KHQR, 1, gap=45))  # as far away as a row of its own: a value without a label
+    assert PROBLEM in statuses(check(KHQR, 2))          # only one more line is scored, so another one is not fine
+
+
+def test_acleda_paid_with_debit_amount() -> None:
+    rows = [("Paid From", "SOK DARA"), ("Account No.", "010 111 222 (USD)"), ("Debit Amount", "-8.50 USD"), ("Receiver", "CHAN BOPHA"),
+            ("Amount", "34,000 KHR"), ("Reference No.", "60741234567"), ("Date", "15-Mar-2026 09.10 AM")]
+    image, items = receipt(rows, title="Transaction QR from")
+    groups = find_groups(image, items, "ACLEDA")
+    assert statuses(groups) == [OK] * 7 and layout_problems(items, groups, "ACLEDA") == []

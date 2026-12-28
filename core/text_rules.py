@@ -22,6 +22,7 @@ import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from difflib import SequenceMatcher
+from typing import Collection
 
 from core import config
 
@@ -74,8 +75,12 @@ def fits_label(name: str, text: str) -> bool:
     """Is this the kind of value that belongs to the field? Not strict, because OCR can read a letter wrong."""
     t = re.sub(r"\s", "", text)
     money = re.fullmatch(r"[-+]?(S|\$|USD|KHR)?\d[\d,]*\.\d{2}(\$|USD|KHR)?", t, re.I) is not None
-    if name in ("trx_id", "id2", "hash", "merchant_id"):
+    if name in ("trx_id", "id2"):
         return re.fullmatch(r"(?=.*\d)[A-Za-z0-9]{6,}", t) is not None
+    if name == "merchant_id":  # a number, or a Bakong ID like 0011122233@1112223
+        return re.fullmatch(r"(?=.*[\d@])[A-Za-z0-9@._]{6,}", t) is not None and not money
+    if name == "hash":  # letters a-f and digits. OCR can read every digit as a letter
+        return re.fullmatch(r"[A-Za-z0-9]{6,}", t) is not None
     if name in ("amount", "amount2", "debit"):  # a sign or currency, the number, at most 4 more characters
         return re.fullmatch(r"\W?(S|\$|USD|KHR)?\d[\dO.,]*.{0,4}", t, re.I) is not None and not re.search(r"\d{8}", t)
     if name == "date":
@@ -153,8 +158,12 @@ def _rule(name: str, fields: tuple[str, ...], good: bool | None, message: str) -
     return Rule(name, fields, NOT_CHECKED if good is None else OK if good else PROBLEM, message)
 
 
-def check_text(layout: str | None, texts: dict[str, str], circle: str | None = None) -> list[Rule]:
-    """Compare the texts of the fields (keys of config.FIELDS). `circle` = the letters in the ABA circle."""
+def check_text(layout: str | None, texts: dict[str, str], circle: str | None = None,
+               unreadable: Collection[str] = ()) -> list[Rule]:
+    """Compare the texts of the fields (keys of config.FIELDS). `circle` = the letters in the ABA circle.
+
+    `unreadable` = names that OCR could not read, like a name in Khmer. They are not compared with another name.
+    """
     texts = {f: text for f, text in texts.items() if f in config.FIELDS and text.strip()}
     wrong = tuple(f for f in texts if not fits_label(f, texts[f]))
     rules = [_rule("kind of value", wrong or tuple(texts), not wrong,
@@ -175,7 +184,7 @@ def check_text(layout: str | None, texts: dict[str, str], circle: str | None = N
 
     names = [f for f in ("sender", "receiver") if f in texts]
     if layout in ("ABA", "ACLEDA") and names:
-        same = [same_name(texts.get("name_top", ""), texts[f]) for f in names]
+        same = [None if {"name_top", f} & set(unreadable) else same_name(texts.get("name_top", ""), texts[f]) for f in names]
         rules.append(_rule("same name", ("name_top", *names),
                            True if True in same else None if None in same else False,
                            "The name at the top is not the same as the names in the rows."))

@@ -10,6 +10,7 @@ not right when
 - its label is not on the receipts of this bank ("Vra" in the place of "Merchant ID"),
 - the letters of its label are bigger or smaller than those of the other labels,
 - a value has no label, or a label has no value.
+A long "Purpose" (ACLEDA) goes on on a second line. That line is a group too, so the model scores it, but it needs no label.
 The model cannot check the labels: it learned only values, and it calls every label edited.
 
 EDITED needs two signs at the same time: a label that the bank does not print, in letters of another size.
@@ -44,6 +45,7 @@ class Group:
     expected: str = ""
     status: str = OK
     message: str = ""  # what to tell the user when the row is not right
+    second_line: bool = False  # the value of the row above goes on here
 
     @property
     def box(self) -> Box:
@@ -77,7 +79,7 @@ def _rows(items: list[TextItem], labels: list[str]) -> list[tuple[list[TextItem]
     if len(centres) < 3:
         return []
     step = statistics.median(b - a for a, b in zip(centres, centres[1:]))
-    column = [i for i in column if centres[0] - 1.5 * step <= i.cy <= centres[-1] + 1.5 * step
+    column = [i for i in column if centres[0] - config.ROWS_ABOVE * step <= i.cy <= centres[-1] + 1.5 * step
               and not any(word in i.text.lower() for word in config.FOOTER_WORDS)]
 
     rows, used = [], set()
@@ -145,6 +147,16 @@ def find_groups(image: Image.Image, items: list[TextItem], layout: str | None) -
                             known=name if score >= config.LABEL_ALIKE else ""))
         sizes.append((_letter_height(pixels, label[0].box) if label else 0, min((i.confidence for i in label), default=0)))
     usual = statistics.median([size for size, _ in sizes if size] or [0])
+    centres = [(g.label_box[1] + g.label_box[3]) / 2 for g in groups if g.known]
+    step = statistics.median([b - a for a, b in zip(centres, centres[1:])] or [0])
+    for n in range(1, len(groups)):
+        above, group = groups[n - 1], groups[n]
+        if (above.known in config.TWO_LINE_LABELS and above.value_box and not group.label
+                and abs(group.value_box[0] - above.value_box[0]) <= 0.5 * step
+                and group.value_box[1] - above.value_box[1] < config.TWO_LINE_GAP * step):
+            groups[n] = replace(group, second_line=True)
+    sizes = [size for size, g in zip(sizes, groups) if not g.second_line]
+    whole = [g for g in groups if not g.second_line]
 
     def check(place: int, group: Group) -> Group:
         size, sure = sizes[place]
@@ -157,7 +169,7 @@ def find_groups(image: Image.Image, items: list[TextItem], layout: str | None) -
                 return replace(group, status=PROBLEM,
                                message=f'The letters of the label "{name}" are not as big as the other labels.')
             return group
-        here = _expected(layouts, [g.known for g in groups], place)
+        here = _expected(layouts, [g.known for g in whole], place)
         if group.label and sure < config.LABEL_READABLE and "" in here:  # this layout has a label in Khmer here
             return replace(group, status=NOT_CHECKED)
         expected = next((label for label in here if label), "")
@@ -171,7 +183,7 @@ def find_groups(image: Image.Image, items: list[TextItem], layout: str | None) -
         return replace(group, expected=expected, status=PROBLEM,
                        message=f'The app does not know the label "{name}" on {layout} receipts.{should}')
 
-    return [check(place, group) for place, group in enumerate(groups)]
+    return [g if g.second_line else check(whole.index(g), g) for g in groups]
 
 
 def _khmer_groups(items: list[TextItem], text: Callable[[list[TextItem]], str]) -> list[Group]:
@@ -200,7 +212,7 @@ def layout_problems(items: list[TextItem], groups: list[Group], layout: str | No
     if titles and max((ocr.alike(text, title) for text in top for title in titles), default=0) < config.LABEL_ALIKE:
         found.append(f'The title at the top is not right. It should be "{titles[0]}".')
 
-    known = [g.known for g in groups]  # "" for a label in Khmer or a label that find_groups() already complains about
+    known = [g.known for g in groups if not g.second_line]  # "" for a label in Khmer or a label that find_groups() already complains about
     layouts = config.ROW_LABELS[layout]
     if any(len(rows) == len(known) and all(k in ("", label) for k, label in zip(known, rows)) for rows in layouts):
         return found

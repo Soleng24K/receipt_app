@@ -55,6 +55,15 @@ def test_every_value_must_fit_its_label() -> None:
     assert problem.name == "kind of value" and problem.fields == ("trx_id",) and "Transaction ID" in problem.message
 
 
+def test_merchant_id_and_hash_of_real_receipts() -> None:
+    for text in ("001112223", "0011122233@1112223", "sokdara@abcd"):
+        assert fits_label("merchant_id", text), text
+    assert fits_label("hash", "a1b2c3d4") and fits_label("hash", "abFAcbde")  # OCR can read the digits as letters
+    for field in ("merchant_id", "hash"):
+        assert not fits_label(field, "14.50 $") and not fits_label(field, "15-Mar-2026") and not fits_label(field, "SOK")
+    assert not fits_label("merchant_id", "SOK DARA") and not fits_label("trx_id", "abFAcbde")
+
+
 def test_circle_must_fit_the_name() -> None:
     assert status("ABA", {**ABA, "name_top": "CHAN BOPHA"}, "circle and name", "SD") == "problem"
     assert status("ABA", {**ABA, "name_top": "SOK DARA CHAN"}, "circle and name", "SC") == "ok"
@@ -74,6 +83,11 @@ def test_both_names_must_be_the_same() -> None:
     assert status("ABA", {**ABA, "sender": "CHAN BOPHA"}, "same name") == "problem"
     assert status("ABA", {**ABA, "sender": "S0K DARA"}, "same name") == "ok"  # one letter read wrong
     assert same_name("SOK DARA", "@ 8 n") is None  # a Khmer name that OCR cannot read
+    khmer = {**KHQR, "name_top": "HIU 8nQ", "sender": "Baun ESf"}  # letters, but only by chance
+    assert status("ACLEDA", khmer, "same name") == "problem"
+    [rule] = [r for r in check_text("ACLEDA", khmer, unreadable={"name_top", "sender"}) if r.name == "same name"]
+    assert rule.status == "not checked"
+    assert "problem" in {r.status for r in check_text("ACLEDA", {**KHQR, "name_top": "LY MONY"}, unreadable={"trx_id"})}
 
 
 @pytest.mark.parametrize("layout, texts", [("WING", WING), ("ACLEDA", KHQR), ("ACLEDA", QR)])
