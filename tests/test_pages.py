@@ -57,6 +57,16 @@ def test_history_page_lists_checks_and_repeats(app_dir: Path) -> None:
     assert "#1" in text and "Same as #1" not in text
 
 
+def test_history_page_shows_please_check(app_dir: Path) -> None:
+    db.save_check(image_sha256="a" * 64, trx_id="111", amount="5.00 USD", date_text=None, bank_layout="ABA",
+                  result="GENUINE", field_scores={"amount": 0.1, "name_top": 0.0}, warnings=["circle and name"])
+    at = open_page("pages/1_History.py")
+    at.selectbox(key="h_result").set_value("Please check").run()
+    assert not at.exception
+    text = page_text(at)
+    assert "Please check" in text and "circle and name" in text and "Name at the top" in text
+
+
 def test_history_page_deletes_a_check(app_dir: Path) -> None:
     for sha, trx in (("a", "111"), ("b", "222")):
         db.save_check(image_sha256=sha * 64, trx_id=trx, amount="5.00 USD", date_text=None,

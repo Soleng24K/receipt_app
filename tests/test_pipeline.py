@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import io
+import re
 from pathlib import Path
 
 import numpy as np
 import pytest
 from PIL import Image, ImageDraw
 
-from core import config, db, pipeline
+from core import config, db, ocr, pipeline
 
 ITEMS = [
     ("ABA Bank", (40, 30, 160, 52)),
@@ -29,11 +30,12 @@ class FakeReader:
                 for text, (x0, y0, x1, y1) in self.items]
 
 
-def receipt_png() -> bytes:
-    img = Image.new("RGB", (600, 700), (250, 250, 248))
+def receipt_png(width: int = 800, big_label: str = "") -> bytes:
+    img = Image.new("RGB", (width, 700), (250, 250, 248))
     draw = ImageDraw.Draw(img)
-    for _, box in ITEMS:
-        draw.rectangle(box, fill=(30, 35, 40))
+    for text, (x0, y0, x1, y1) in {*ITEMS, *FULL}:
+        extra = 4 if text == big_label else 0  # letters of a label that someone typed over
+        draw.rectangle((x0, y0 - extra, x1, y1 + extra), fill=(30, 35, 40))
     buffer = io.BytesIO()
     img.save(buffer, "PNG")
     return buffer.getvalue()
@@ -56,19 +58,129 @@ def test_edited_receipt_is_flagged_and_saved(tmp_path: Path) -> None:
     assert [f.name for f in result.flagged] == ["amount"]
     assert result.duplicate is None
     assert steps[0] == "Reading the receipt with OCR" and "ABA layout and 3 fields" in steps[1]
-    assert steps[2] == "Scoring 2 fields with the model"
+    assert steps[2] == "Scoring 3 fields with the model"
     [saved] = db.list_checks(path=path)
     assert saved.id == result.check_id and saved.trx_id == "102938475610"
     assert saved.amount == "-25.00 USD" and saved.date_text == "17 Nov 2026 14:32"
-    assert set(saved.field_scores) == {"amount", "date"}
+    assert set(saved.field_scores) == {"amount", "date", "trx_id"}
 
 
-def test_transaction_id_is_read_but_not_scored(tmp_path: Path) -> None:
-    result = pipeline.verify_receipt(receipt_png(), reader=FakeReader(ITEMS), scorer=scorer(0.1),
-                                     receipt_cutoff=0.70, db_path=tmp_path / "r.db")
-    assert result.field("trx_id").text == "102938475610" and result.field("trx_id").score is None
-    assert [f.name for f in result.scored] == ["amount", "date"]
-    assert result.result == "GENUINE"
+FULL = [  # all rows of an ABA transfer
+    ("ABA Bank", (40, 30, 160, 52)), ("-25.00 USD", (180, 160, 420, 210)),
+    ("SD", (60, 170, 110, 200)), ("Transfer to", (180, 220, 300, 240)), ("SOK DARA", (310, 220, 420, 240)),
+    ("Trx. ID:", (40, 260, 120, 282)), ("102938475610", (380, 260, 560, 282)),
+    ("From account:", (40, 300, 170, 322)), ("001 111 222", (420, 300, 560, 322)),
+    ("Original amount:", (40, 340, 190, 362)), ("25.00 USD", (460, 340, 560, 362)),
+    ("Reference #:", (40, 380, 150, 402)), ("100FT31111111", (420, 380, 560, 402)),
+    ("To account:", (40, 420, 150, 442)), ("003 333 444", (420, 420, 560, 442)),
+    ("Transaction date:", (40, 460, 200, 482)), ("17 Nov 2026 14:32", (380, 460, 540, 482)),
+]
+
+
+def check(items: list, path: Path, amount: float = 0.1) -> pipeline.CheckResult:
+    return pipeline.verify_receipt(receipt_png(), reader=FakeReader(items), scorer=scorer(amount),
+                                   receipt_cutoff=0.70, db_path=path)
+
+
+def test_every_value_is_scored(tmp_path: Path) -> None:
+    result = check(FULL, tmp_path / "r.db")
+    assert {f.name for f in result.scored} == {"amount", "amount2", "name_top", "trx_id", "id2", "date", "from_account",
+                                               "to_account"}
+    assert result.state == "GENUINE" and not result.warnings and [g.status for g in result.rows] == ["ok"] * 6
+
+
+WING = [("Transaction Details", (40, 30, 300, 52)), ("$8.50", (180, 100, 300, 140))] + [
+    item for n, (label, value) in enumerate([
+        ("Date and Time:", "15-03-2026 | 09:10:11 AM"), ("From Account:", "100 200 300"), ("Merchant Name:", "SOK DARA"),
+        ("Merchant ID:", "001112223"), ("Merchant Bank:", "ABA Bank"), ("Payment Amount:", "- $8.50"), ("Fee:", "Free"),
+        ("Transaction ID:", "111111126074ABCD"), ("Transaction Hash:", "a1b2c3d4")])
+    for item in ((label, (40, 200 + 40 * n, 200, 222 + 40 * n)), (value, (380, 200 + 40 * n, 560, 222 + 40 * n)))]
+
+
+@pytest.mark.parametrize("fee, scored", [("Free", False), ("Frec", False), ("$0.10", True), ("Free $0.10", True), ("Paid", True)])
+def test_fee_is_scored_only_when_it_is_not_the_word_free(tmp_path: Path, fee: str, scored: bool) -> None:
+    items = [(fee if text == "Free" else text, box) for text, box in WING]
+
+    def score(inputs: dict[str, np.ndarray]) -> dict[str, float]:  # the model marks every fee, also a real one
+        return {name: 0.62 if name == "fee" else 0.02 for name in inputs}
+    result = pipeline.verify_receipt(receipt_png(), reader=FakeReader(items), scorer=score, receipt_cutoff=0.36,
+                                     db_path=tmp_path / "r.db")
+    assert result.layout == "WING"
+    assert result.field("fee").text == fee and (result.field("fee").score is not None) == scored
+    assert result.result == ("EDITED" if scored else "GENUINE")
+    assert {"amount", "amount2", "date", "from_account", "trx_id", "hash"} <= {f.name for f in result.scored}
+
+
+def test_missing_value_means_please_check(tmp_path: Path) -> None:
+    result = check([i for i in FULL if i[0] not in ("Transfer to", "SOK DARA")], tmp_path / "r.db")
+    assert result.result == "GENUINE" and result.state == "CHECK" and result.missing == ["name_top"]
+    [saved] = db.list_checks(path=tmp_path / "r.db")
+    assert saved.state == "CHECK" and saved.warnings == ("not found: name_top",)
+
+
+def test_text_that_does_not_fit_means_please_check(tmp_path: Path) -> None:
+    items = [("CHAN BOPHA", box) if text == "SOK DARA" else (text, box) for text, box in FULL]
+    result = check(items, tmp_path / "r.db")
+    assert result.state == "CHECK" and [r.name for r in result.problems] == ["circle and name"]
+    [saved] = db.list_checks(path=tmp_path / "r.db")
+    assert saved.warnings == ("circle and name",)  # the name of the rule, not the name on the receipt
+    assert check(items, tmp_path / "r2.db", amount=0.9).state == "EDITED"  # the model comes first
+
+
+def relabel(old: str, new: str) -> list:
+    return [(new, box) if text == old else (text, box) for text, box in FULL]
+
+
+def test_changed_label_makes_the_receipt_edited(tmp_path: Path) -> None:
+    def run(items: list, big_label: str = "") -> pipeline.CheckResult:
+        return pipeline.verify_receipt(receipt_png(big_label=big_label), reader=FakeReader(items), scorer=scorer(0.1),
+                                       receipt_cutoff=0.70, db_path=tmp_path / "r.db")
+
+    changed = run(relabel("Reference #:", "Vra"), "Reference #:")
+    assert changed.state == "EDITED" and not changed.flagged and changed.warnings == ["label of row 4"]
+    [row] = changed.wrong_rows
+    assert (row.label, row.expected, row.status) == ("Vra", "Reference #", "edited")
+    assert changed.field("id2").text == "100FT31111111"  # the value still gets a score
+    same_size = run(relabel("Reference #:", "Vra"))      # could also be a new layout, so not sure
+    assert same_size.state == "CHECK" and 'should be "Reference #"' in same_size.wrong_rows[0].message
+    assert np.asarray(pipeline.draw_group_boxes(pipeline.open_image(receipt_png()), changed.rows)).shape == (700, 800, 3)
+
+
+def test_missing_row_means_please_check(tmp_path: Path) -> None:
+    result = check([i for i in FULL if i[0] not in ("To account:", "003 333 444")], tmp_path / "r.db")
+    assert result.state == "CHECK" and result.warnings == ["rows or title do not fit"]
+    assert '"To account"' in result.layout_problems[0]
+    [saved] = db.list_checks(path=tmp_path / "r.db")
+    assert saved.warnings == ("rows or title do not fit",)
+
+
+def test_small_picture_is_never_edited_or_genuine(tmp_path: Path) -> None:
+    for amount in (0.1, 0.9):
+        result = pipeline.verify_receipt(receipt_png(600), reader=FakeReader(FULL), scorer=scorer(amount),
+                                         receipt_cutoff=0.70, db_path=tmp_path / f"{amount}.db")
+        assert result.small and result.state == "CHECK" and not result.flagged
+        assert result.warnings == ["small picture", "not sure: amount"][:1 if amount < 0.7 else 2]
+    everything = pipeline.verify_receipt(receipt_png(600), reader=FakeReader(FULL), receipt_cutoff=0.70,
+                                         scorer=lambda inputs: dict.fromkeys(inputs, 0.9), db_path=tmp_path / "all.db")
+    assert everything.state == "CHECK"
+
+
+def test_flagged_khmer_date_means_please_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    items = [(ocr.KHMER_DATE_TEXT, box) if text == "17 Nov 2026 14:32" else (text, box) for text, box in FULL]
+    monkeypatch.setattr(ocr, "_DIGIT", re.compile("."))  # the stand-in text has no digit
+    result = pipeline.verify_receipt(receipt_png(), reader=FakeReader(items), receipt_cutoff=0.70,
+                                     scorer=lambda inputs: {n: 0.9 if n == "date" else 0.1 for n in inputs},
+                                     db_path=tmp_path / "r.db")
+    assert result.unsure == ["date"] and result.state == "CHECK" and not result.flagged
+
+
+def test_unknown_layout_means_please_check(tmp_path: Path) -> None:
+    items = [("Date:", (40, 300, 200, 322)) if text == "Transaction date:" else (text, box) for text, box in ITEMS
+             if text not in ("ABA Bank", "Trx. ID:")]
+    result = check(items, tmp_path / "r.db")
+    assert result.layout is None and result.result == "GENUINE" and result.state == "CHECK"
+    [saved] = db.list_checks(path=tmp_path / "r.db")
+    assert saved.warnings == ("layout not known",)
 
 
 def test_receipt_without_scored_fields_gives_a_clear_error(tmp_path: Path) -> None:
@@ -110,6 +222,16 @@ def test_field_boxes_drawn_on_a_copy() -> None:
     out = pipeline.draw_field_boxes(image, fields, 0.70)
     assert out.size == image.size and out is not image
     assert np.asarray(out).tobytes() != np.asarray(image).tobytes()
+
+
+def test_score_tag_does_not_cover_another_value() -> None:
+    amount, name, size = (100, 20, 300, 60), (100, 70, 300, 100), (150, 30)
+    x, y = pipeline._tag_place(size, name, [amount], 600, 700, 2)
+    assert y >= name[3]                                                    # below: above is the amount
+    assert pipeline._tag_place(size, name, [], 600, 700, 2)[1] < name[1]   # above when there is room
+    row_below = (100, 110, 300, 140)
+    x, y = pipeline._tag_place((80, 30), name, [amount, row_below], 600, 700, 2)
+    assert x + 80 <= name[0]                                               # left: no room above or below
 
 
 def test_demo_receipts_lists_images_only(tmp_path: Path) -> None:

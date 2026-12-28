@@ -25,7 +25,27 @@ def test_table_created_without_image_columns(tmp_path: Path) -> None:
     with sqlite3.connect(path) as conn:
         columns = [row[1] for row in conn.execute("PRAGMA table_info(checks)")]
     assert columns == ["id", "checked_at", "image_sha256", "trx_id", "amount", "date_text",
-                       "bank_layout", "result", "max_score", "field_scores"]
+                       "bank_layout", "result", "max_score", "field_scores", "warnings"]
+
+
+def test_older_database_file_gets_the_new_column(tmp_path: Path) -> None:
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as conn:
+        conn.executescript(db.SCHEMA.replace(",\n    warnings      TEXT    NOT NULL DEFAULT '[]'", ""))
+        conn.execute("INSERT INTO checks (checked_at, image_sha256, result, max_score, field_scores) "
+                     "VALUES ('2026-11-18T09:47:12', 'a', 'GENUINE', 0.1, '{}')")
+    new = save(path, image_sha256="b" * 64, trx_id=None, warnings=["date and ID"])
+    assert [(c.id, c.state, c.warnings) for c in db.list_checks(path=path)] == [
+        (new, "CHECK", ("date and ID",)), (1, "GENUINE", ())]
+
+
+def test_filter_please_check(tmp_path: Path) -> None:
+    path = tmp_path / "r.db"
+    good = save(path, trx_id="1")
+    check = save(path, trx_id="2", warnings=["same amount"])
+    edited = save(path, trx_id="3", result="EDITED", warnings=["same amount"])
+    for state, expected in (("GENUINE", good), ("CHECK", check), ("EDITED", edited)):
+        assert [c.id for c in db.list_checks(db.Filters(result=state), path=path)] == [expected]
 
 
 def test_saved_check_reads_back(tmp_path: Path) -> None:

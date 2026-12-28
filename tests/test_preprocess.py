@@ -198,3 +198,24 @@ def test_ela_is_computed_on_full_image_before_cropping() -> None:
     full_ela = preprocess.ela_image(img)
     expected = preprocess.to_input(*preprocess.crop_field(img, full_ela, box))
     assert np.array_equal(got, expected)
+
+
+def test_value_starts_after_the_colon_and_with_the_whole_minus() -> None:
+    """Like the training boxes: the ":" of ACLEDA is never inside, and a WING amount starts with the whole "-"."""
+    img = Image.new("RGB", (900, 200), "white")
+    draw, font = ImageDraw.Draw(img), ImageFont.load_default(size=32)
+
+    def write(x: int, y: int, text: str) -> tuple:
+        draw.text((x, y), text, fill=(40, 40, 40), font=font)
+        return tuple(int(v) for v in draw.textbbox((x, y), text, font=font))
+
+    colon, number = write(300, 20, ":"), write(325, 20, "102938")
+    minus, amount = write(300, 100, "-"), write(324, 100, "$8.50")
+    with_colon = (colon[0] - 2, number[1], number[2], number[3])
+    assert preprocess.crop_box(img, preprocess.value_box(img, with_colon)) == preprocess.crop_box(img, number)
+    whole = (minus[0], amount[1], amount[2], amount[3])
+    for x0 in (minus[0] + (minus[2] - minus[0]) // 2, amount[0]):  # OCR cuts through the "-", or leaves it out
+        cut = (x0, amount[1], amount[2], amount[3])
+        assert preprocess.crop_box(img, preprocess.value_box(img, cut, sign=True)) == preprocess.crop_box(img, whole)
+        assert preprocess.value_box(img, cut) == cut  # only amounts have a sign
+    assert preprocess.value_box(img, number, sign=True) == number  # the ":" is not a sign

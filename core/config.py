@@ -32,6 +32,7 @@ INK_PAD_PX = 4            # ink_box(): look this far around the OCR box for the 
 INK_THRESHOLD = 40        # ink_box(): a pixel is ink if it differs from the edge median by more
 FIELD_PAD_PX = 10         # padding around the tightened box, in pixels at the reference width
 PAD_REF_WIDTH = 1200      # padding = FIELD_PAD_PX * image_width / PAD_REF_WIDTH (not rounded)
+SIGNED_FIELDS = ("amount2", "debit")  # rows with a "-" or "+" in front. value_box() looks for it
 CROP_H = 128
 CROP_W = 512
 IMAGENET_MEAN = (0.485, 0.456, 0.406)
@@ -42,28 +43,60 @@ BANK_LAYOUTS = ("ABA", "ACLEDA", "WING")
 IMAGE_TYPES = ("png", "jpg", "jpeg")
 MAX_UPLOAD_MB = 10        # keep in step with .streamlit/config.toml [server] maxUploadSize
 HISTORY_MAX_ROWS = 200    # newest checks shown on the History page
+# A picture less wide than this is always "Please check". Our receipts are 790 px wide or more. When we made
+# them smaller, the model flagged more and more real ones: 3 of 30 at 90% of the size, 9 of 30 at 70% and
+# 22 of 30 at 60%.
+MIN_WIDTH = 700
 
 # Fields the app reads, in display order: key -> label shown to the user.
 FIELDS: dict[str, str] = {
     "amount": "Amount",
     "amount2": "Second amount",
+    "debit": "Debit amount",
+    "name_top": "Name at the top",
     "trx_id": "Transaction ID",
+    "id2": "Second ID",
     "date": "Date and time",
+    "sender": "Sender name",
     "from_account": "From account",
+    "receiver": "Receiver name",
     "to_account": "To account",
+    "bank": "Bank",
+    "merchant_id": "Merchant ID",
+    "external_id": "External ID",
+    "hash": "Transaction hash",
+    "fee": "Fee",
+    "total": "Total",
+    "exchange_rate": "Exchange rate",
+    "outlet": "Outlet",
+    "remark": "Remark",
+    "other": "Other value",  # the value of a row whose label the app does not know
 }
 
-# Fields the model scores. v5 was checked on every value of a receipt, so these are part of what was
-# measured. The transaction ID is read (for the used-before check) but not scored.
-SCORED_FIELDS: tuple[str, ...] = ("amount", "amount2", "date", "from_account", "to_account")
+# Fields the model scores: every value the app reads. v5 learned all of them, and on 30 real receipts
+# the highest score of a name, an ID, a bank or a hash was 0.07 (exact boxes).
+SCORED_FIELDS: tuple[str, ...] = tuple(FIELDS)
+
+# Values that are not scored: the fee when it is only the word "Free". It is the same picture on every WING
+# receipt. The model learned it from pictures 904 px wide only, and on real screenshots 1,652 px wide it gives
+# 0.625 each time. A fee with a number is scored.
+NOT_SCORED_TEXT: dict[str, str] = {"fee": "Free"}
+
+# Values that every receipt of the bank has. When one is missing, the app says "Please check" and does
+# not show the green result, because an edit could hide in a value that nobody looked at.
+MUST_FIND: dict[str, tuple[str, ...]] = {
+    "ABA": ("amount", "amount2", "name_top", "trx_id", "id2", "date"),
+    "ACLEDA": ("amount", "amount2", "name_top", "trx_id", "date", "sender", "receiver"),
+    "WING": ("amount", "amount2", "trx_id", "date"),
+}
 
 # Words printed next to each field on the receipt (lower case). Longer phrases win over shorter ones,
 # so "to account" is not mistaken for "account". Tuned on the demo receipts in data/demo/.
 # - "amount2" has no labels of its own: the second amount found becomes amount2 (see core/ocr.py).
-# - "account" is an account label that does not say from or to ("Account No." on ACLEDA): the
-#   first one on the receipt is the receiver's (to_account), the next the payer's (from_account).
-# - A reference number counts as the transaction ID when it comes first; the transaction ID is
-#   only used for the used-before check.
+# - "account" is an account label that does not say from or to ("Account No." on ACLEDA): it belongs
+#   to the person in the row above it, the receiver (to_account) or the payer (from_account).
+# - "trx_id" is the first ID on the receipt and is used for the used-before check. A reference number
+#   counts when it comes first. The next ID on the receipt becomes "id2".
 FIELD_LABELS: dict[str, tuple[str, ...]] = {
     "amount": ("amount", "total amount", "original amount", "you paid", "transfer amount",
                "payment amount"),
@@ -73,14 +106,85 @@ FIELD_LABELS: dict[str, tuple[str, ...]] = {
     "date": ("transaction date", "date and time", "date & time", "date", "date/time"),
     "from_account": ("from account", "from acc", "sender account", "source account",
                      "debit account"),
-    "to_account": ("to account", "to acc", "beneficiary account", "receiver account"),
+    "to_account": ("to account", "to acc", "beneficiary account", "receiver account", "recipient account"),
     "account": ("account", "account no.", "account number"),
+    "debit": ("debit amount",),
+    "hash": ("transaction hash", "bakong hash"),
+    "merchant_id": ("merchant id", "consumer id"),
+    "sender": ("sender", "paid from", "payer"),
+    "receiver": ("receiver", "recipient name", "merchant name", "seller"),
+    "bank": ("bank", "from bank", "merchant bank", "recipient bank"),
+    "name_top": ("transfer to", "received from", "paid by"),
+    "external_id": ("external #",),
+    "fee": ("fee",),
+    "total": ("total",),
+    "exchange_rate": ("exchange rate",),
+    "outlet": ("outlet",),
+    "remark": ("remark", "purpose"),
 }
 
+# Values that are words, so they are also taken when they have no digit in them.
+WORD_FIELDS: tuple[str, ...] = ("sender", "receiver", "bank", "name_top", "fee", "outlet", "remark")
+
+# The groups: one row is one group, a label and its value. These are the labels of every layout we know, from
+# top to bottom ("" = a label in Khmer, which the app cannot read). A bank always prints the same labels in
+# the same letters, so another label is a sign of editing (core/groups.py). Add a new layout here.
+ROW_LABELS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "ABA": (
+        ("Trx. ID", "From account", "Original amount", "Reference #", "To account", "Transaction date"),
+        ("", "From account", "Original amount", "Reference #", "To account", "Transaction date"),
+        ("Trx. ID", "From account", "Original amount", "Reference #", "Sender", "To account", "Transaction date"),
+        ("Trx. ID", "Consumer ID", "External #", "From account", "Original amount", "Reference #", "Transaction date"),
+        ("", "Bakong hash #", "Bank", "From account", "Original amount", "Reference #", "Seller", "Transaction date"),
+        ("Trx. ID", "Bank", "Original amount", "Outlet", "Payer", "Reference #", "Remark", "To account",
+         "Transaction date", "Transaction hash #"),
+    ),
+    "ACLEDA": (
+        ("External Txn Ref", "Date", "Receiver", "Account No.", "Amount", "Paid From", "Account No.", "From Bank",
+         "Reference No."),
+        ("External Txn Ref", "Date", "Receiver", "Account No.", "Amount", "Paid From", "Account No.", "From Bank",
+         "Purpose", "Reference No."),
+        ("Receiver", "Account No.", "Amount", "Paid From", "Account No.", "Exchange Rate", "Reference No.", "Date"),
+        ("Receiver", "Account No.", "Amount", "Paid From", "Account No.", "Reference No.", "Date"),
+        ("Paid From", "Account No.", "Debit Amount", "Receiver", "Amount", "Reference No.", "Date"),
+    ),
+    "WING": (
+        ("Date and Time", "From Account", "Merchant Name", "Merchant ID", "Merchant Bank", "Payment Amount", "Fee",
+         "Transaction ID", "Transaction Hash"),
+        ("Date and Time", "From Account", "Recipient Name", "Recipient Account", "Amount", "Fee", "Transaction ID"),
+        ("Date and Time", "From Account", "Recipient Name", "Recipient Account", "Recipient Bank", "Payment Amount", "Fee",
+         "Transaction ID", "Transaction Hash"),
+        ("Date and Time", "Amount", "Fee", "Total", "Transaction ID"),
+    ),
+}
+# The title at the top. It is always there (ABA has one only for transfers, so it is not in this list).
+TITLES: dict[str, tuple[str, ...]] = {
+    "ACLEDA": ("Transaction KHQR from", "Transaction QR from"),
+    "WING": ("Transaction Details",),
+}
+TWO_LINE_LABELS = ("Purpose",)  # a long value of these goes on on a second line, close under the first one
+TWO_LINE_GAP = 0.85       # the second line is less than this many rows below the first one (0.7 on our receipts)
+LABEL_ALIKE = 0.75        # how much of a label must be the same letters. OCR can read a letter or two wrong
+LABEL_READABLE = 0.5      # OCR is less sure than this about labels in Khmer (0.49 at most on our receipts)
+LABEL_READABLE_IN_KHMER = 0.8  # the same for receipts where all labels are in Khmer. Higher, to be on the safe side
+NAME_READABLE = 0.2       # OCR is less sure than this about names in Khmer (0.12 at most). Latin names have 0.26 or more
+LABEL_SIZE_DIFFERENCE = 0.1  # letters of a label differ by 1 pixel at most on our real receipts
+FOOTER_WORDS = ("call center", "disclaimer")  # lines below the rows
+ROWS_ABOVE = 1.25         # a line this many rows above the first known label can be a row. WING logos are at 1.4
+
 # ACLEDA receipts in Khmer: EasyOCR cannot read Khmer, so their labels are never found. The value
-# rows below the big amount are always in this order (None = a name, which the app does not read).
-KHMER_ACLEDA_ROWS: tuple[str | None, ...] = (
-    None, "to_account", "amount2", None, "from_account", "trx_id", "date")
+# rows below the big amount are always in one of these orders. Some have the same number of rows; then the
+# values show which one it is (core/ocr.py, _rows_by_order).
+KHMER_ACLEDA_ROWS: tuple[tuple[str, ...], ...] = (
+    ("receiver", "to_account", "amount2", "sender", "from_account", "trx_id", "date"),    # received (QR)
+    ("sender", "from_account", "debit", "receiver", "amount2", "trx_id", "date"),         # paid (QR)
+    ("trx_id", "date", "sender", "from_account", "debit", "receiver", "bank", "id2"),     # paid (KHQR)
+    ("sender", "from_account", "debit", "receiver", "amount2", "exchange_rate", "trx_id", "date"),  # paid in another currency
+    ("sender", "from_account", "debit", "receiver", "to_account", "amount2", "trx_id", "date"),     # transfer to an account
+    ("trx_id", "date", "receiver", "to_account", "amount2", "sender", "from_account", "bank", "id2"),  # received (KHQR)
+)
+# The lines at the bottom of an ACLEDA receipt (call center). The rows end above them.
+ACLEDA_FOOTER = ("24/7", "023 994 444", "015 999 233")
 
 # Words that point to each layout (lower case). The bank names on the synthetic receipts are random
 # fictional names (Sample Bank, Demo Bank, ...), so layouts are recognised by their label words.
@@ -88,7 +192,7 @@ LAYOUT_KEYWORDS: dict[str, tuple[str, ...]] = {
     "ABA": ("aba", "aba bank", "trx. id", "trx id", "original amount", "reference #",
             "bakong hash", "received from", "transaction date"),
     "ACLEDA": ("acleda", "acleda bank", "beneficiary", "transaction qr from", "qr", "paid from",
-               "account no", "external txn ref", "reference no", "from bank"),
+               "account no", "external txn ref", "reference no", "from bank", *ACLEDA_FOOTER),
     "WING": ("wing", "wing bank", "transaction details", "transaction hash", "merchant id",
              "merchant name", "merchant bank", "payment amount"),
 }
@@ -98,3 +202,5 @@ OCR_LANGUAGES = ("en",)
 # Field box colours on the receipt preview (RGB)
 BOX_OK_RGB = (30, 142, 90)
 BOX_FLAG_RGB = (209, 47, 47)
+BOX_UNSURE_RGB = (176, 120, 0)
+BOX_GROUP_RGB = (42, 120, 214)

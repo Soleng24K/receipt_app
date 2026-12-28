@@ -14,7 +14,7 @@
 
 | # | Feature | Priority | The user can … | Owner | Page |
 |---|---|---|---|---|---|
-| 1 | Verify a receipt | Must have | upload a receipt and get a Genuine / Edited result, with a score for each field | Niem Vannara | Verify |
+| 1 | Verify a receipt | Must have | upload a receipt and get a Genuine / Please check / Edited result, with a score for each field | Niem Vannara | Verify |
 | 2 | Read receipt details | Must have | have the amount, date and transaction ID read automatically | Thy Sovanrina | Verify |
 | 3 | Verification history | Must have | view past checks saved in the database | Doung Rachana | History |
 | 4 | Duplicate receipt warning | Should have | be warned when the same transaction ID or image was used before | Chhorn Roththida | Verify |

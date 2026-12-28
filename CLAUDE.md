@@ -6,8 +6,9 @@ Read this before changing any code.
 ## What this project is
 
 A Streamlit app that checks whether a payment receipt screenshot (ABA, ACLEDA, WING) was edited.
-OCR finds the fields, a trained EfficientNet-B0 scores each field, and SQLite stores every check
-and flags duplicates. University class project (M1), deadline around 20 December 2026.
+OCR finds the fields, a trained EfficientNet-B0 scores each field, the layout, group and text checks look if
+the labels and values fit together, and SQLite stores every check and flags duplicates. University class
+project (M1), deadline around 20 December 2026.
 
 ## Commands
 
@@ -15,6 +16,7 @@ and flags duplicates. University class project (M1), deadline around 20 December
 python -m pip install -r requirements.txt   # install
 python -m streamlit run app.py              # run the app
 python -m pytest tests                      # run the checks
+python check_folder.py "C:/path/to/pictures"  # check a whole folder and count the results
 ```
 
 ## Architecture
@@ -23,6 +25,9 @@ python -m pytest tests                      # run the checks
   file name, so keep the number prefixes (`1_History.py`, `2_Model.py`).
 - **All logic lives in `core/`.** Pages only build the UI and call `core/`.
   `core/` must not import `streamlit`, so it can be tested without the app.
+- `core/pipeline.py` runs one check from start to end: `ocr.py` finds the values, `groups.py` checks the
+  labels and the rows, `preprocess.py` cuts the values, `detector.py` scores them, `text_rules.py` compares
+  the text, `db.py` saves the check.
 - Load the model once with `@st.cache_resource`; keep results across reruns in `st.session_state`.
 - Paths and constants live in `core/config.py` only. Do not hard-code them elsewhere.
 
@@ -37,12 +42,13 @@ If the app prepares images differently, the model gives wrong answers **without 
 | ELA | re-save as JPEG at **quality 90**, absolute difference, multiply by **20**, clip to 0–255 |
 | ELA is computed on | the **full** image, **before** cropping |
 | Field box | OCR box **tightened to the ink** (`ink_box`: look 4 px around it; ink = differs > 40 from the median of the border pixels) |
+| Start of the box | after the ":" that ACLEDA prints before a value, and with the whole "-" before a WING amount (`value_box`), like the training boxes |
 | Padding | 10 px × (image width / 1200), not rounded; then the corners are cut with **`int()`** (not `round()`) and clamped to the image; same box cut from RGB and ELA |
 | Crop size | `fit()`: **128 high × 512 wide**, scale = min(128/h, 512/w), sizes cut with `int()`, Pillow bilinear, pasted at the **left edge, centred vertically**; fill: RGB = crop pixel (1, 1), ELA = black |
 | Input | RGB (3) then ELA (3), each normalised with ImageNet mean/std. The v5 model reads the **RGB channels only** |
 | Model | one torchvision EfficientNet-B0, 3 channels, Dropout + Linear(1) head: `model/rgb.pt` (`runs_v5/rgb_aug/best.pt`) |
 | Field score | sigmoid(model(RGB crop)) |
-| Receipt result | EDITED if the highest field score ≥ `config.RECEIPT_CUTOFF` (**0.36**) |
+| Receipt result | EDITED if the highest field score ≥ `config.RECEIPT_CUTOFF` (**0.36**); see "Three results" |
 
 `crop_box()` and `fit()` in `core/preprocess.py` do the same as the v5 training code. `ink_box()` is
 from v4: it turns loose OCR boxes into the tight boxes v5 was trained on. `tests/test_preprocess.py`
@@ -52,13 +58,60 @@ a retrained model.
 The receipt cut-off is `RECEIPT_CUTOFF = 0.36` in `core/config.py`. It belongs to `rgb.pt`: v5
 training chose it on 9 real and 12 hand-edited receipts (`cutoff` in `runs_v5/rgb_aug/metrics.json`).
 **Always change the model file and the cut-off together.** Do not tune it on set 2, the final test.
-Only `config.SCORED_FIELDS` are scored (amount, amount2, date, from_account, to_account). The
-transaction ID is read for the used-before check but not scored.
+Every value the app reads is scored (`config.SCORED_FIELDS`): the value of every row, the big amount and the
+name at the top. The model learned all of them. It did **not** learn labels: it calls every label edited, so
+never give it a label. One value is not scored: the fee when it only says "Free" (`config.NOT_SCORED_TEXT`).
+
+## Three results
+
+| Result | When |
+|---|---|
+| **Edited** (red) | the model flags at least one value, or a label was changed |
+| **Please check** (orange) | no value is flagged, but a row, the layout or a text rule has a problem, a value of `config.MUST_FIND` was not found, a Khmer date is flagged, or the layout is not known. Also every picture less than `config.MIN_WIDTH` (700 px) wide |
+| **Genuine** (green) | nothing is flagged, every value of `config.MUST_FIND` was found, and no text rule has a problem |
+
+Never show the green result when a value was not found: nobody looked at it, so an edit can hide there.
+On pictures less than 700 px wide the model is wrong too often (at 60% of the size it flags 22 of 30 real
+receipts), so they are never Edited or Genuine. The app asks for the original screenshot.
+
+### Layout and groups (`core/groups.py`)
+
+One row is one group: a label and its value. `config.ROW_LABELS` has the labels of all layouts we know, from
+top to bottom. A bank always prints the same labels in the same order and in the same letters.
+
+- A label the bank does not print, in letters of another size than the other labels: **Edited**.
+- Only one of these two signs, a value without a label, a label without a value, a missing or moved row, or a
+  changed title (ACLEDA, WING): **Please check**. It can also be a real layout that we do not know yet.
+- A long ACLEDA "Purpose" goes on on a second line without a label. That line is fine and is scored too.
+- Labels in Khmer cannot be read, so they are not checked (OCR is less than 50% sure about them).
+
+When a real receipt of a new layout comes in, add its labels to `config.ROW_LABELS`.
+
+### Text rules (`core/text_rules.py`)
+
+The text rules look at the words and numbers, not at the pixels. A problem is only
+"Please check", because OCR can read a letter wrong. When a value cannot be read well, the rule is
+"not checked".
+
+1. Every value fits its label: "14.50 $" is not a transaction ID (`fits_label`).
+2. ABA: the two letters in the circle are the first letters of the name at the top.
+3. The big amount at the top is the same as the amount in the rows.
+4. The name at the top is also in the rows (ACLEDA, and ABA receipts with "Received from"). Names that OCR could
+   not read (`config.NAME_READABLE`), like a name in Khmer, are not compared.
+5. ACLEDA and WING write the day of the payment inside the ID, and it is the same as the date:
+
+| ID | Where the day is |
+|---|---|
+| WING Transaction ID (16 characters) | characters 8 to 12: year (2 digits) and day of the year (3 digits) |
+| ACLEDA Reference No., KHQR (17 or 18 digits) | the first 12 digits: year, month, day, hour and minute (up to 2 minutes of difference is normal) |
+| ACLEDA Reference No., QR (11 digits) | the first 4 digits: last digit of the year and day of the year (3 digits) |
 
 ## Database (SQLite, `data/receipts.db`)
 
-Planned table `checks`: `id`, `checked_at`, `image_sha256`, `trx_id`, `amount`, `date_text`,
-`bank_layout`, `result` (GENUINE/EDITED), `max_score`, `field_scores` (JSON).
+Table `checks`: `id`, `checked_at`, `image_sha256`, `trx_id`, `amount`, `date_text`,
+`bank_layout`, `result` (GENUINE/EDITED), `max_score`, `field_scores` (JSON), `warnings` (JSON).
+"Please check" is stored as GENUINE with warnings (`Check.state` gives the result to show). A warning is
+the name of a rule or a field, never text from the receipt. An older file gets the new column by itself.
 Duplicate warning: same `image_sha256` or same `trx_id` seen before.
 Create the table automatically on first run. Use parameterised queries only.
 
@@ -68,7 +121,7 @@ Create the table automatically on first run. Use parameterised queries only.
   SHA-256 fingerprint.
 - **Never commit real receipts**, `data/receipts.db` or anything under a `real/` folder.
 - `data/demo/` holds synthetic receipts only.
-- Do not log full account numbers or names.
+- Do not log full account numbers or names. `check_folder.py` writes file names and scores only.
 
 ## Git branches
 
@@ -87,12 +140,21 @@ Create the table automatically on first run. Use parameterised queries only.
 
 - Model: v5 (one RGB model), on `main` and `develop`; `model/rgb.pt` is in place (copied from Google
   Drive `runs_v5/rgb_aug/`). Final test on set 2: 37 of 37 edited receipts caught, 1 of 18 real ones
-  flagged (in the app, with OCR boxes: 34 and 2), but only 1 of 10 WING edits in pictures 900 px wide
-  (see `model/MODEL_CARD.md`). Set 2 is used now: a new model needs new test receipts.
+  flagged, but only 1 of 10 WING edits in pictures 900 px wide (see `model/MODEL_CARD.md`). Set 2 is
+  used now: a new model needs new test receipts.
+- The app checks every value and has layout, group and text checks since 28 Dec 2026. On the first set (30 real, 30 edited
+  by hand) it marks 28 edited receipts Edited and 1 Please check, and 29 real ones Genuine and 1 Please
+  check. The version before it caught 25. Set 2 was run **one time** with this version: 37 of 37 edited
+  receipts caught, but 8 of 18 real ones flagged (all 5 WING because of the fee, and 3 ACLEDA) and 2 Please
+  check (see `model/MODEL_CARD.md`). The WING fee was fixed after it. Do not run it again to tune, and do not change the rules or the cut-off
+  because of that result.
 - The app (OCR, preprocessing, detector, database, three pages) is on `main`
   (shared look in `ui.py`, end-to-end check in `core/pipeline.py`).
-- Field finding reads all six v4 templates (`tests/ocr_samples/` holds EasyOCR output for each).
+- Field finding reads the 14 layouts we collected first, 6 more from new real receipts, and the six v4 templates (`tests/ocr_samples/` holds
+  EasyOCR output for each of the six).
   Layouts are recognised by label words, because the bank names on synthetic receipts are random.
   ACLEDA receipts in Khmer are read by row order (`KHMER_ACLEDA_ROWS`): EasyOCR cannot read Khmer.
-- Synthetic demo receipts are in `data/demo/`.
-- Decisions so far are recorded in `docs/decisions.md`. Add new ones there.
+- `data/demo/` is empty. The old synthetic receipts have random fonts and names, so the app now says
+  Edited or Please check for them.
+- Decisions so far are recorded in `docs/decisions.md`. Add new ones there. Open problems are in
+  `docs/known_issues.md`.

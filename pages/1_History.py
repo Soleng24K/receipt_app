@@ -25,7 +25,7 @@ def row_html(check: db.Check, cutoff: float | None) -> str:
         f'<span>{ui.esc(check.bank_layout or "—")}</span>'
         f'<span class="ui-mono">{ui.esc(check.trx_id or "—")}</span>'
         f'<span class="r">{ui.esc(check.amount or "—")}</span>'
-        f'<span>{ui.result_chip(check.result)}</span>'
+        f'<span>{ui.result_chip(check.state)}</span>'
         f'<span class="r">{check.max_score:.2f}</span><span>{used}</span></summary>')
     order = [n for n in config.FIELDS if n in check.field_scores]
     order += [n for n in check.field_scores if n not in config.FIELDS]  # from an older version
@@ -36,9 +36,11 @@ def row_html(check: db.Check, cutoff: float | None) -> str:
     sha = check.image_sha256
     repeat = (f'<div><span class="k">Used before</span>Same receipt as check #{check.duplicate_of}</div>'
               if check.duplicate_of else "")
+    warned = (f'<div><span class="k">Please check</span>{ui.esc("; ".join(check.warnings))}</div>'
+              if check.warnings else "")
     detail = (f'<div class="ui-hdetail"><div class="ui-mini">{mini}</div><div class="ui-meta">'
               f'<div><span class="k">Image fingerprint (SHA-256)</span><span class="ui-mono">{sha[:6]}…{sha[-6:]}</span></div>'
-              f'{repeat}<div><span class="k">Date on the receipt</span>{ui.esc(check.date_text or "—")}</div>'
+              f'{warned}{repeat}<div><span class="k">Date on the receipt</span>{ui.esc(check.date_text or "—")}</div>'
               '<div><span class="k">Image</span>Not stored</div></div></div>')
     return f'<details class="ui-hitem">{summary}{detail}</details>'
 
@@ -54,8 +56,8 @@ def table_html(checks: list[db.Check], cutoff: float | None) -> str:
 def to_csv(checks: list[db.Check]) -> bytes:
     frame = pd.DataFrame([{
         "check": c.id, "checked_at": c.checked_at.isoformat(sep=" "), "bank_layout": c.bank_layout,
-        "trx_id": c.trx_id, "amount": c.amount, "date_on_receipt": c.date_text, "result": c.result,
-        "highest_score": round(c.max_score, 4), "same_as_check": c.duplicate_of,
+        "trx_id": c.trx_id, "amount": c.amount, "date_on_receipt": c.date_text, "result": c.state,
+        "highest_score": round(c.max_score, 4), "warnings": "; ".join(c.warnings), "same_as_check": c.duplicate_of,
     } for c in checks])
     return frame.to_csv(index=False).encode("utf-8")
 
@@ -66,7 +68,7 @@ if "h_deleted" in st.session_state:  # set by the Delete button below, shown aft
     st.toast(f"Check #{st.session_state.pop('h_deleted')} deleted.", icon=":material/check:")
 
 c1, c2, c3, c4, c5 = st.columns([1, 1, 1.5, 1.4, 1.1], vertical_alignment="bottom")
-result_pick = c1.selectbox("Result", ["All", "Genuine", "Edited"], key="h_result")
+result_pick = c1.selectbox("Result", ["All", *ui.STATE_WORDS.values()], key="h_result")
 layout_pick = c2.selectbox("Bank layout", ["All", *config.BANK_LAYOUTS], key="h_layout")
 dates = c3.date_input("Checked between", value=(), format="DD/MM/YYYY", key="h_dates")
 query = c4.text_input("Transaction ID", placeholder="Search by ID", key="h_query")
@@ -74,7 +76,7 @@ only_used = c5.toggle("Only used before", key="h_used")
 
 picked_dates = list(dates) if isinstance(dates, (list, tuple)) else [dates]
 filters = db.Filters(
-    result=None if result_pick == "All" else result_pick.upper(),
+    result=next((state for state, word in ui.STATE_WORDS.items() if word == result_pick), None),
     bank_layout=None if layout_pick == "All" else layout_pick,
     date_from=picked_dates[0] if len(picked_dates) >= 1 else None,
     date_to=picked_dates[1] if len(picked_dates) >= 2 else None,
@@ -84,7 +86,7 @@ filters = db.Filters(
 filtered = filters != db.Filters()
 checks = db.list_checks(filters)
 
-edited = sum(c.result == "EDITED" for c in checks)
+edited = sum(c.state == db.EDITED for c in checks)
 used = sum(c.duplicate_of is not None for c in checks)
 
 
@@ -118,7 +120,7 @@ with st.expander("Delete a check", icon=":material/delete:"):
     by_id = {c.id: c for c in checks}
     pick = st.selectbox("Check", list(by_id), key="h_delete_pick",
                         format_func=lambda i: f"#{i} · {by_id[i].trx_id or 'no transaction ID'} · "
-                                              f"{by_id[i].result.title()}")
+                                              f"{ui.STATE_WORDS[by_id[i].state]}")
     sure = st.checkbox(f"Yes, delete check #{pick}", key="h_delete_sure")
     if st.button("Delete", type="primary", disabled=not sure, key="h_delete",
                  icon=":material/delete:"):

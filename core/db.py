@@ -7,8 +7,9 @@
 - delete_check(id) -> remove one check, e.g. a test check before the demo
 Owners: Doung Rachana (history), Chhorn Roththida (duplicates).
 
-Privacy: only the transaction ID, amount, date text, layout, result and scores are stored.
-No images, names or account numbers. Every query is parameterised.
+Privacy: only the transaction ID, amount, date text, layout, result, scores and warnings are stored.
+A warning is the name of a text rule or of a field ("date and ID", "not found: date"), never the text
+from the receipt. No images, names or account numbers. Every query is parameterised.
 """
 
 from __future__ import annotations
@@ -21,10 +22,12 @@ from contextlib import closing
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Sequence
 
 from core import config
 
-RESULTS = ("GENUINE", "EDITED")
+GENUINE, CHECK, EDITED = "GENUINE", "CHECK", "EDITED"
+RESULTS = (GENUINE, EDITED)  # what is stored. CHECK = stored as GENUINE, but with warnings (see Check.state)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS checks (
@@ -37,7 +40,8 @@ CREATE TABLE IF NOT EXISTS checks (
     bank_layout   TEXT,
     result        TEXT    NOT NULL CHECK (result IN ('GENUINE', 'EDITED')),
     max_score     REAL    NOT NULL,
-    field_scores  TEXT    NOT NULL
+    field_scores  TEXT    NOT NULL,
+    warnings      TEXT    NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS idx_checks_sha ON checks (image_sha256);
 CREATE INDEX IF NOT EXISTS idx_checks_trx ON checks (trx_id);
@@ -57,7 +61,13 @@ class Check:
     result: str
     max_score: float
     field_scores: dict[str, float]
+    warnings: tuple[str, ...] = ()
     duplicate_of: int | None = None
+
+    @property
+    def state(self) -> str:
+        """EDITED, CHECK ("Please check") or GENUINE."""
+        return EDITED if self.result == EDITED else CHECK if self.warnings else GENUINE
 
 
 @dataclass(frozen=True)
@@ -71,7 +81,7 @@ class Duplicate:
 @dataclass(frozen=True)
 class Filters:
     """History page filters. Empty values mean "any"."""
-    result: str | None = None
+    result: str | None = None  # EDITED, CHECK or GENUINE
     bank_layout: str | None = None
     date_from: date | None = None
     date_to: date | None = None
@@ -98,6 +108,9 @@ def _connect(path: Path | None) -> sqlite3.Connection:
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    if "warnings" not in {row["name"] for row in conn.execute("PRAGMA table_info(checks)")}:
+        conn.execute("ALTER TABLE checks ADD COLUMN warnings TEXT NOT NULL DEFAULT '[]'")  # older database file
+        conn.commit()
     return conn
 
 
@@ -119,12 +132,13 @@ def _to_check(row: sqlite3.Row) -> Check:
         result=row["result"],
         max_score=float(row["max_score"]),
         field_scores={k: float(v) for k, v in json.loads(row["field_scores"]).items()},
+        warnings=tuple(json.loads(row["warnings"])),
     )
 
 
 def save_check(*, image_sha256: str, trx_id: str | None, amount: str | None, date_text: str | None,
                bank_layout: str | None, result: str, field_scores: dict[str, float],
-               checked_at: datetime | None = None, path: Path | None = None) -> int:
+               warnings: Sequence[str] = (), checked_at: datetime | None = None, path: Path | None = None) -> int:
     """Store one check and return its id."""
     if result not in RESULTS:
         raise ValueError(f"result must be one of {RESULTS}, not {result!r}")
@@ -133,9 +147,10 @@ def save_check(*, image_sha256: str, trx_id: str | None, amount: str | None, dat
     with closing(_connect(path)) as conn, conn:
         cursor = conn.execute(
             "INSERT INTO checks (checked_at, image_sha256, trx_id, amount, date_text, bank_layout, "
-            "result, max_score, field_scores) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "result, max_score, field_scores, warnings) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (when.isoformat(), image_sha256, trx_id, amount, date_text, bank_layout, result,
-             float(max_score), json.dumps({k: round(float(v), 4) for k, v in field_scores.items()})),
+             float(max_score), json.dumps({k: round(float(v), 4) for k, v in field_scores.items()}),
+             json.dumps(list(warnings))),
         )
         return int(cursor.lastrowid)
 
@@ -192,7 +207,9 @@ def list_checks(filters: Filters | None = None, path: Path | None = None) -> lis
     params: list[object] = []
     if filters.result:
         where.append("result = ?")
-        params.append(filters.result)
+        params.append(EDITED if filters.result == EDITED else GENUINE)
+        if filters.result != EDITED:
+            where.append("warnings <> '[]'" if filters.result == CHECK else "warnings = '[]'")
     if filters.bank_layout:
         where.append("bank_layout = ?")
         params.append(filters.bank_layout)
