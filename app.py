@@ -1,7 +1,7 @@
 """Verify page (home).
 
-Features 1, 2 and 4: upload a receipt, read its details, show Genuine / Edited with field scores,
-and warn if this receipt was already used.
+Features 1, 2 and 4: upload a receipt, read its details, show Genuine / Please check / Edited with
+field scores and text checks, and warn if this receipt was already used.
 Owner: Niem Vannara. Uses core.ocr, core.preprocess, core.detector and core.db (via core.pipeline).
 """
 
@@ -13,7 +13,7 @@ from typing import Any
 import streamlit as st
 
 import ui
-from core import config, db, detector, ocr, pipeline
+from core import config, db, detector, ocr, pipeline, text_rules
 
 ui.setup_page("Verify")
 
@@ -58,6 +58,28 @@ def verdict_html(result: pipeline.CheckResult) -> str:
                 "Check this payment another way before you accept it.")
         return (f'<div class="ui-verdict bad" role="status">{ui.icon("alert")}<div>'
                 f'<span class="ui-eyebrow">Result</span><span class="ui-word">Edited</span><p>{body}</p></div></div>')
+    if result.state == db.CHECK:
+        def names(keys: list[str]) -> str:
+            return ui.esc(", ".join(ui.FIELD_IN_SENTENCE[key] for key in keys))
+
+        reasons = []
+        if result.small:
+            reasons.append(f"The picture is too small. The model needs at least {config.MIN_WIDTH} pixels in width. Ask for "
+                           "the original screenshot, sent as a file.")
+            if result.unsure:
+                reasons.append(f"The model marks the {names(result.unsure)}, but on a small picture it is often wrong.")
+        elif result.unsure:
+            reasons.append(f"The {names(result.unsure)} is in Khmer, so the app cannot read it, and it looks unusual.")
+        if not result.layout:
+            reasons.append("The app does not know this layout. The model only learned ABA, ACLEDA and WING receipts.")
+        reasons += [ui.esc(r.message) for r in result.problems]
+        if result.missing:
+            reasons.append(f"The app could not find the {names(result.missing)}.")
+        items = "".join(f"<li>{r}</li>" for r in reasons)
+        return (f'<div class="ui-verdict warn" role="status">{ui.icon("warn")}<div>'
+                '<span class="ui-eyebrow">Result</span><span class="ui-word">Please check</span>'
+                '<p>The app is not sure. Check in your bank app that the money arrived before you accept it. '
+                f'Why:</p><ul>{items}</ul></div></div>')
     top = max(result.scored, key=lambda f: f.score)
     body = (f"No field looks edited. The highest score is <b>{result.max_score:.2f}</b> "
             f"({ui.esc(ui.FIELD_IN_SENTENCE[top.name])}), below the cut-off of {cutoff}.")
@@ -73,7 +95,7 @@ def duplicate_html(dup: db.Duplicate) -> str:
         what = "The same transaction ID was"
     else:
         what = "The same image was"
-    verdict = "Edited" if earlier.result == detector.EDITED else "Genuine"
+    verdict = ui.STATE_WORDS[earlier.state]
     return ui.alert("warn", f"<strong>Used before.</strong> {what} checked {when(earlier.checked_at)} "
                             f"(check #{earlier.id}, {verdict}). A receipt sent twice has no editing marks, "
                             "so it can look genuine. Make sure this is a new payment.")
@@ -94,7 +116,8 @@ def scores_html(result: pipeline.CheckResult) -> str:
     rows = ""
     for f in result.scored:
         flag = f.score >= result.receipt_cutoff
-        badge = ui.chip("bad", "Looks edited", "alert") if flag else ""
+        badge = "" if not flag else ui.chip("warn", "Not sure", "warn") if f.name in result.unsure else ui.chip(
+            "bad", "Looks edited", "alert")
         row_class = ' class="flag"' if flag else ""
         rows += (f'<tr{row_class}><th scope="row">{ui.esc(f.label)}</th>'
                  f'<td class="mono">{ui.esc(f.text)}</td><td><div class="ui-meter">'
@@ -105,6 +128,18 @@ def scores_html(result: pipeline.CheckResult) -> str:
             f'</tr></thead><tbody>{rows}</tbody></table></div>')
 
 
+def rules_html(result: pipeline.CheckResult) -> str:
+    """The text checks: does the text on the receipt agree with itself?"""
+    chips = {text_rules.OK: ui.chip("good", "OK", "check"), text_rules.PROBLEM: ui.chip("warn", "Please check", "warn"),
+             text_rules.NOT_CHECKED: ui.chip("muted", "Not checked")}
+    rows = ""
+    for r in result.rules:
+        row_class = ' class="flag"' if r.status == text_rules.PROBLEM else ""
+        rows += f'<tr{row_class}><th scope="row">{ui.esc(ui.RULE_LABELS[r.name])}</th><td>{chips[r.status]}</td></tr>'
+    return ('<div class="ui-head"><h3>Text checks</h3><span class="ui-caption">Does the text agree with itself?</span></div>'
+            f'<div class="ui-table-wrap"><table class="ui-scores"><tbody>{rows}</tbody></table></div>') if rows else ""
+
+
 def saved_html(result: pipeline.CheckResult) -> str:
     sha = result.image_sha256
     return ui.alert("neutral", f"Saved to History as check #{result.check_id}. The image was not saved, "
@@ -113,7 +148,7 @@ def saved_html(result: pipeline.CheckResult) -> str:
 
 EMPTY_HTML = f"""
 <div class="ui-get">
-  <div>{ui.icon("check")}<span><strong>Genuine or Edited</strong>A clear answer for the whole receipt.</span></div>
+  <div>{ui.icon("check")}<span><strong>Genuine, Please check or Edited</strong>A clear answer for the whole receipt.</span></div>
   <div>{ui.icon("search")}<span><strong>Details read for you</strong>Amount, date and transaction ID.</span></div>
   <div>{ui.icon("fields")}<span><strong>A score for each field</strong>See which part looks edited.</span></div>
   <div>{ui.icon("repeat")}<span><strong>Used-before warning</strong>When the same receipt comes back.</span></div>
@@ -230,14 +265,15 @@ result: pipeline.CheckResult = outcome
 with left:
     show_boxes = st.toggle("Show field boxes", value=True, key="show_boxes")
     image = pipeline.open_image(data)
-    shown = pipeline.draw_field_boxes(image, result.fields, result.receipt_cutoff) if show_boxes else image
+    shown = (pipeline.draw_field_boxes(image, result.fields, result.receipt_cutoff, result.unsure)
+             if show_boxes else image)
     st.image(shown, width="stretch")
     ui.caption(f"{name}. The boxes show the area the model read for each field. "
-               "Red means the field looks edited.")
+               "Red means the field looks edited, orange means the app is not sure.")
 
 with right:
     ui.render(verdict_html(result))
-    if result.layout is None:
+    if result.layout is None and result.state == db.EDITED:  # the orange card already says it
         ui.render(ui.alert("warn", "<strong>Layout not recognised.</strong> The model only knows ABA, "
                                    "ACLEDA and WING receipts, so treat this result with care."))
     if result.duplicate is not None:
@@ -249,6 +285,7 @@ with right:
     ui.render(scores_html(result))
     ui.caption(f"The dark line on each bar is the cut-off ({result.receipt_cutoff:.2f}). A field at or "
                "above it makes the receipt Edited.")
+    ui.render(rules_html(result))
     ui.render(saved_html(result))
     st.page_link("pages/1_History.py", label="Open History", icon=":material/history:")
     with st.expander("How to read this result"):
@@ -256,9 +293,11 @@ with right:
             "Each score, from 0 to 1, is how likely a field is to be edited. The model looks at the "
             "picture of each value, for example at letters in another font, too light, too blurry "
             "or not in line. "
-            "The receipt is marked **Edited** when its highest field score reaches the cut-off. "
-            "The transaction ID is read for the used-before check but not scored, and names are not "
-            "checked.\n\n"
+            "The receipt is marked **Edited** when its highest field score reaches the cut-off.\n\n"
+            "The text checks look at the words and numbers. For example, a transaction ID cannot look like "
+            "an amount, both amounts must be the same, and "
+            "the date must fit the date inside an ACLEDA or WING ID. When a text check has a problem, a "
+            "field was not found or the picture is too small, the result is **Please check**.\n\n"
             "A **Genuine** result does not prove that the money arrived. A receipt made from scratch, "
             "or a real receipt sent twice, has no editing marks. When in doubt, check the payment "
             "notifications in your bank app.")

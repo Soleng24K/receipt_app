@@ -8,9 +8,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import numpy as np
 import pytest
+from PIL import Image, ImageDraw, ImageFont
 
-from core.ocr import KHMER_DATE_TEXT, TextItem, detect_layout, find_fields
+from core.ocr import KHMER_DATE_TEXT, TextItem, detect_layout, find_circle, find_fields, read_text
 
 SAMPLES = Path(__file__).parent / "ocr_samples"
 
@@ -18,24 +20,30 @@ SAMPLES = Path(__file__).parent / "ocr_samples"
 EXPECTED = {
     "wing_genuine": ("WING", {
         "amount": "$19.98", "amount2": "$19.98", "trx_id": "926870568LOFN",
-        "date": "13-08-2025 11:17.38 AM", "from_account": "079 030 673"}),
+        "date": "13-08-2025 11:17.38 AM", "from_account": "079 030 673", "receiver": "Shoes by GTHY",
+        "bank": "Sample Bank", "merchant_id": "439599534283644", "hash": "f7794e1d"}),
     "aba_received_genuine": ("ABA", {
         "amount": "17,500.00 KHR", "amount2": "17,500.00 KHR", "trx_id": "217043030548",
         "date": "Sep 4,2026 12.23 AM", "from_account": "687 403 450",
-        "to_account": "VANHENG NITH (4511 544 796)"}),
+        "to_account": "VANHENG NITH (4511 544 796)", "name_top": "POV NEANGVEA", "sender": "SOKMENG MENGVAN",
+        "id2": "100FT54156676527"}),
     "aba_transfer_genuine": ("ABA", {
-        "amount": "-567.76 USD", "amount2": "2,327,800.00 KHR", "trx_id": "1OOFT68018242253",
-        "date": "Nov 11, 2025 6:54 AM", "from_account": "THY BOVAN (778 528 922)"}),
+        "amount": "-567.76 USD", "amount2": "2,327,800.00 KHR", "trx_id": "3237058957",
+        "date": "Nov 11, 2025 6:54 AM", "from_account": "THY BOVAN (778 528 922)", "id2": "1OOFT68018242253",
+        "name_top": "ix fuignimn", "receiver": "Qni%tSu", "bank": "Star Bank", "hash": "4229cfdd"}),
     "acleda_khqr_genuine": ("ACLEDA", {
         "amount": "444,000 i", "amount2": "+444,000 KHR", "trx_id": "19ff903d",
         "date": "12-Feb-2026 11.17 PM", "from_account": "655***852 (KHR)",
-        "to_account": "506 098 358 (KHR)"}),
+        "to_account": "506 098 358 (KHR)", "name_top": "Lyvea Van", "receiver": "Phea Phatsrey",
+        "sender": "Vansrey Phatnith", "bank": "Star Bank", "id2": "0002578729825952"}),
     "acleda_qr_genuine": ("ACLEDA", {
         "amount": "7,900 $", "amount2": "7,900 KHR", "trx_id": "826773454019",
-        "date": "08-Feb-2026 05.08 AM", "from_account": "301 657 120", "to_account": "848 421 993"}),
+        "date": "08-Feb-2026 05.08 AM", "from_account": "301 657 120", "to_account": "848 421 993",
+        "name_top": "SREYPOV PHATMENG", "receiver": "BOPHEA CHANPOV", "sender": "SOBO"}),
     "acleda_khmer_genuine": ("ACLEDA", {
         "amount": "360,000 $", "amount2": "360,000 ia", "trx_id": "012770632424",
-        "date": KHMER_DATE_TEXT, "from_account": "929 750 017", "to_account": "751 863 637"}),
+        "date": KHMER_DATE_TEXT, "from_account": "929 750 017", "to_account": "751 863 637",
+        "name_top": "PICH BOHENG", "receiver": "PHAT TEP", "sender": "MEYPOV MEYNITH"}),
 }
 
 
@@ -97,9 +105,8 @@ def texts(items: list[TextItem]) -> dict[str, str]:
 
 
 def test_values_to_the_right_of_labels() -> None:
-    # Names and the reference number are not read: they are not scored or stored.
     assert texts(LABEL_RIGHT) == {
-        "amount": "-25.00 USD", "amount2": "25.00 USD", "trx_id": "102938475610",
+        "amount": "-25.00 USD", "amount2": "25.00 USD", "trx_id": "102938475610", "id2": "FT26321AB7Q",
         "date": "17 Nov 2026 14:32", "from_account": "*** *** 115", "to_account": "*** *** 482",
     }
 
@@ -150,3 +157,85 @@ def test_detect_layout() -> None:
     assert detect_layout([item("ACLEDA Bank", 0, 0, 100, 20)]) == "ACLEDA"
     assert detect_layout([item("Hello", 0, 0, 50, 20)]) is None
     assert detect_layout([item("Following", 0, 0, 80, 20)]) is None
+
+
+# An ABA receipt with "Received from". Made-up names and numbers.
+ABA_RECEIVED = [
+    item("SD", 88, 110, 160, 160),
+    item("5.00 USD", 242, 72, 607, 162),
+    item("Received from", 244, 184, 560, 234), item("SOK DARA", 580, 184, 800, 234),
+    item("Trx. ID:", 43, 435, 185, 478), item("61111111111", 919, 435, 1179, 477),
+    item("From account:", 47, 532, 327, 574), item("001 111 222", 937, 529, 1179, 569),
+    item("Original amount:", 44, 622, 368, 672), item("5.00 USD", 997, 623, 1179, 663),
+    item("Reference #:", 46, 717, 293, 762), item("100FT31111111111", 795, 717, 1179, 757),
+    item("Sender:", 44, 811, 199, 853), item("SOK DARA", 879, 819, 1171, 857),
+    item("To account:", 47, 908, 273, 948), item("CHAN BOPHA (001222333)", 530, 902, 1180, 952),
+    item("Transaction date:", 44, 999, 383, 1041), item("Jan 05, 2026 10:30 AM", 731, 997, 1180, 1049),
+    item("ABA", 391, 1175, 491, 1215), item("BANK", 507, 1173, 645, 1217), item("GROUP", 708, 1182, 836, 1212),
+]
+
+
+def test_names_and_both_ids_are_read() -> None:
+    fields = find_fields(ABA_RECEIVED)
+    assert {k: f.text for k, f in fields.items()} == {
+        "amount": "5.00 USD", "amount2": "5.00 USD", "name_top": "SOK DARA", "trx_id": "61111111111",
+        "id2": "100FT31111111111", "date": "Jan 05, 2026 10:30 AM", "sender": "SOK DARA",
+        "from_account": "001 111 222", "to_account": "CHAN BOPHA (001222333)"}  # and not BANK in the logo
+    assert find_circle(ABA_RECEIVED, fields) == "SD"
+
+
+def test_value_in_the_same_item_as_its_label_can_go_on() -> None:
+    fields = find_fields([item("Sender: SOK", 40, 100, 200, 130), item("DARA", 210, 100, 290, 130),
+                          item("Trx. ID: 6111", 40, 160, 200, 190), item("1111111", 206, 160, 320, 190)])
+    assert fields["sender"].text == "SOK DARA" and fields["sender"].box[2] == 290
+    assert fields["trx_id"].text == "6111 1111111" and fields["trx_id"].box[2] == 320
+
+
+def test_small_amount_at_the_top_is_found() -> None:
+    # "5.00 USD" is mostly letters without spaces, so amounts below 10 USD used to be skipped.
+    assert find_fields(ABA_RECEIVED)["amount"].box == (242, 72, 607, 162)
+
+
+def test_id_with_an_unreadable_label_is_found() -> None:
+    khmer = [item("(Qeawiauzm::", 43, 435, 385, 478) if i.text == "Trx. ID:" else i for i in ABA_RECEIVED]
+    fields = find_fields(khmer)
+    assert (fields["trx_id"].text, fields["id2"].text) == ("61111111111", "100FT31111111111")  # as in English
+    assert fields["trx_id"].name == "trx_id" and fields["id2"].name == "id2"
+
+
+def khmer_receipt(rows: list[str]) -> list[TextItem]:
+    items = [item("[auzmi QR", 330, 110, 680, 182), item("SOK DARA", 339, 217, 700, 279), item("24.50 $", 337, 327, 571, 395)]
+    for n, value in enumerate(rows):
+        items += [item("(Q8ann?", 91, 510 + 100 * n, 272, 560 + 100 * n), item(value, 498, 510 + 100 * n, 850, 560 + 100 * n)]
+    y = 560 + 100 * len(rows)
+    return items + [item("miune881 (24/7)", 98, y, 670, y + 50), item("023 994 444 | 015 999 233", 98, y + 90, 666, y + 140),
+                    item("ACLEDA BANK", 825, y + 100, 933, y + 120), item("6596402", 690, y + 20, 943, y + 130)]
+
+
+def test_khmer_acleda_receipts_are_read_by_row_order() -> None:
+    received = find_fields(khmer_receipt(["CHAN BOPHA", "010 111 222 (4nun)", "24.50 #Q48", "SOK DARA",
+                                          "097 111 2222 (4ou1)", "60051111111", "98 n{1"]))
+    assert received["to_account"].text.startswith("010") and received["from_account"].text.startswith("097")
+    assert received["amount2"].text == "24.50 #Q48" and received["date"].text == KHMER_DATE_TEXT
+    paid = find_fields(khmer_receipt(["CHAN BOPHA", "010 111 222 (4nun)", "-24.50 #448", "SOK DARA",
+                                      "24.50 4Q45", "60051111111", "98 n{1"]))
+    assert paid["from_account"].text.startswith("010") and paid["debit"].text == "-24.50 #448"
+    assert paid["amount2"].text == "24.50 4Q45" and paid["receiver"].text == "SOK DARA"
+    assert paid["amount"].text == "24.50 $"  # not the number in the logo
+
+
+def test_name_line_is_cut_into_label_and_name() -> None:
+    image = Image.new("RGB", (900, 120), "white")
+    font, draw = ImageFont.load_default(size=36), ImageDraw.Draw(image)
+    draw.text((20, 40), "Received from", fill=(80, 80, 80), font=font)
+    end = draw.textbbox((20, 40), "Received from", font=font)[2]
+    draw.text((end + 16, 40), "SOK DARA", fill=(80, 80, 80), font=font)
+    x0, y0, x1, y1 = draw.textbbox((end + 16, 40), "SOK DARA", font=font)
+
+    class Reader:
+        def readtext(self, arr: np.ndarray) -> list:
+            return [([[14, y0 - 5], [x1 + 5, y0 - 5], [x1 + 5, y1 + 5], [14, y1 + 5]], "Received from SOK DARA", 0.9)]
+
+    label, name = read_text(Reader(), image)
+    assert (label.text, name.text) == ("Received from", "SOK DARA")
+    assert end - 3 <= label.box[2] <= end + 3 and abs(name.box[0] - x0) <= 3 and name.box[2] == x1 + 5

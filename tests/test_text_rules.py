@@ -1,0 +1,104 @@
+"""The text rules. All names, numbers and dates here are made up."""
+
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+
+from core.ocr import KHMER_DATE_TEXT
+from core.text_rules import (check_text, day_in_id, fits_label, minutes_in_id, problems, read_amount, read_day,
+                             read_minutes, same_amount, same_name)
+
+ABA = {"name_top": "SOK DARA", "sender": "SOK DARA", "amount": "8.50 USD", "amount2": "8.50 USD"}
+WING = {"amount": "$8.50", "amount2": "- $8.50", "date": "15-03-2026 | 09:10:11 AM", "trx_id": "111111126074ABCD"}
+KHQR = {"name_top": "SOK DARA", "sender": "SOK DARA", "receiver": "CHAN BOPHA", "amount": "12,000 $",
+        "amount2": "+12,000 KHR", "date": "15-Mar-2026 09.10 AM", "trx_id": "a1b2c3d4", "id2": "20260315091011123"}
+QR = {**KHQR, "trx_id": "60741234567", "id2": ""}
+
+
+def status(layout: str, texts: dict[str, str], name: str, circle: str | None = None) -> str:
+    return next(r.status for r in check_text(layout, texts, circle) if r.name == name)
+
+
+@pytest.mark.parametrize("layout, texts, circle", [("ABA", ABA, "SD"), ("WING", WING, None), ("ACLEDA", KHQR, None),
+                                                   ("ACLEDA", QR, None)])
+def test_a_real_receipt_has_no_problem(layout: str, texts: dict[str, str], circle: str | None) -> None:
+    assert {r.status for r in check_text(layout, texts, circle)} == {"ok"}
+
+
+VALUES = {  # field: values as OCR reads them, also with wrong letters
+    "amount": ["-12.44 USD", "17,500.00 KHR", "25,000 $", "S177.59", "0.61USD", "99,OO0KHR", "90s"],
+    "amount2": ["+25,000 KHR", "24.50 #Q48", "24.50 4Q45", "- $8.50"],
+    "trx_id": ["61111111111", "111111126074ABCD", "a1b2c3d4", "1OOFT38368352463"],
+    "id2": ["100FT31111111111", "20260315091011123"],
+    "date": ["Mar 15, 2026 06.45 PM", "15-3-2026 | 08.42.38 PM", "15-Mar-2026 | 03:14 PM", KHMER_DATE_TEXT],
+    "from_account": ["001 111 222", "011 *## 560 (KHR)", "012***887(USD)"],
+    "to_account": ["CHAN BOPHA (001222333)", "010 111 222 (4nun)"],
+    "name_top": ["SOK DARA", "n 0181n"],
+    "bank": ["ABA Bank"],
+}
+
+
+def test_every_value_must_fit_its_label() -> None:
+    assert all(fits_label(field, text) for field, texts in VALUES.items() for text in texts)
+    for text in ("14.50 $", "14.50$", "15-Mar-2026", "SOK DARA"):
+        assert not fits_label("trx_id", text)
+    kinds = {"amount": "amount", "amount2": "amount", "trx_id": "id", "id2": "id", "date": "date",
+             "from_account": "account", "to_account": "account", "name_top": "name", "bank": "name"}
+    typical = {"amount": "14.50 USD", "date": "15-Mar-2026 09:10 AM", "id": "61111111111"}
+    for field, kind in kinds.items():
+        for other, text in typical.items():
+            if other != kind and (other, kind) != ("id", "account"):  # an ID and an account number look the same
+                assert not fits_label(field, text), (field, text)
+    [problem] = problems(check_text("ABA", {**ABA, "trx_id": "14.50 $"}, "SD"))
+    assert problem.name == "kind of value" and problem.fields == ("trx_id",) and "Transaction ID" in problem.message
+
+
+def test_circle_must_fit_the_name() -> None:
+    assert status("ABA", {**ABA, "name_top": "CHAN BOPHA"}, "circle and name", "SD") == "problem"
+    assert status("ABA", {**ABA, "name_top": "SOK DARA CHAN"}, "circle and name", "SC") == "ok"
+    assert not any(r.name == "circle and name" for r in check_text("ABA", ABA, None))
+
+
+def test_both_amounts_must_be_the_same() -> None:
+    assert status("ABA", {**ABA, "amount": "98.50 USD"}, "same amount") == "problem"
+    assert status("ABA", {**ABA, "amount2": "34,000.00 KHR"}, "same amount") == "not checked"  # other currency
+    assert same_amount("30 $", "30.00 #Q48") is True and same_amount("S177.59", "5177.59") is None  # $ read as 5
+    assert status("ACLEDA", {"amount": "24.95 $", "debit": "-24.95 USD"}, "same amount") == "ok"
+    assert status("ACLEDA", {"amount": "24.95 $", "debit": "-101,000 KHR"}, "same amount") == "not checked"
+
+
+def test_both_names_must_be_the_same() -> None:
+    assert status("ABA", {**ABA, "sender": "CHAN BOPHA"}, "same name") == "problem"
+    assert status("ABA", {**ABA, "sender": "S0K DARA"}, "same name") == "ok"  # one letter read wrong
+    assert same_name("SOK DARA", "@ 8 n") is None  # a Khmer name that OCR cannot read
+
+
+@pytest.mark.parametrize("layout, texts", [("WING", WING), ("ACLEDA", KHQR), ("ACLEDA", QR)])
+def test_date_must_fit_the_id(layout: str, texts: dict[str, str]) -> None:
+    edited = {**texts, "date": texts["date"].replace("15", "18", 1)}
+    [problem] = problems(check_text(layout, edited))
+    assert problem.name == "date and ID" and "15 Mar 2026" in problem.message
+    assert status(layout, {**texts, "date": "Khmer date (not read)"}, "date and ID") == "not checked"
+
+
+def test_time_must_fit_a_khqr_id() -> None:
+    assert status("ACLEDA", {**KHQR, "date": "15-Mar-2026 09.12 AM"}, "date and ID") == "ok"  # up to 2 minutes later
+    [problem] = problems(check_text("ACLEDA", {**KHQR, "date": "15-Mar-2026 09.10 PM"}))
+    assert problem.name == "date and ID" and "09:10" in problem.message
+    assert minutes_in_id("ACLEDA", "20260315091011123") == read_minutes("09:10 AM") == 550
+    assert read_minutes("12.05 AM") == 5 and read_minutes("03.14 PM") == 914 and read_minutes("none") is None
+    assert minutes_in_id("ACLEDA", "60741234567") is None and minutes_in_id("WING", "111111126074ABCD") is None
+
+
+def test_reading() -> None:
+    assert read_day("Mar 15, 2026 09.10 AM") == read_day("15-3-2026") == date(2026, 3, 15)
+    assert read_day("14.50$") is None and read_day("45-Mar-2026") is None
+    assert read_amount("-12.44 USD") == 12.44 and read_amount("17,500.00 KHR") == 17500 and read_amount("none") is None
+    assert day_in_id("WING", "1111111260740BCD") == day_in_id("WING", "111111126O74ABCD") == date(2026, 3, 15)
+    assert day_in_id("ABA", "61111111111") is None and day_in_id("WING", "short") is None
+    assert day_in_id("WING", "111111199001ABCD") is None  # 1999: another kind of ID, not a date
+    assert day_in_id("ACLEDA", "20990101091011123") is None  # a day that is not here yet
+    last = date.today().replace(month=1, day=2)
+    assert day_in_id("ACLEDA", f"{last.year % 10}0021234567") == last  # the ID has only one digit of the year

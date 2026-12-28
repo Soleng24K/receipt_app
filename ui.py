@@ -14,10 +14,27 @@ import streamlit as st
 FIELD_IN_SENTENCE = {
     "amount": "amount",
     "amount2": "second amount",
+    "debit": "debit amount",
+    "name_top": "name at the top",
     "trx_id": "transaction ID",
+    "id2": "second ID",
     "date": "date and time",
+    "sender": "sender's name",
     "from_account": "sender's account number",
+    "receiver": "receiver's name",
     "to_account": "receiver's account number",
+    "bank": "bank name",
+    "merchant_id": "merchant ID",
+    "hash": "transaction hash",
+}
+
+# The text rules (core/text_rules.py): name -> label on the page
+RULE_LABELS = {
+    "kind of value": "Every value fits its label",
+    "circle and name": "Circle letters fit the name",
+    "same amount": "Both amounts are the same",
+    "same name": "Both names are the same",
+    "date and ID": "Date fits the ID",
 }
 
 _ICONS = {
@@ -71,6 +88,8 @@ h1 { letter-spacing: -0.01em; }
 .ui-verdict > svg { width: 30px; height: 30px; flex: none; margin-top: 2px; }
 .ui-verdict.bad { background: var(--ui-bad-bg); color: var(--ui-bad); }
 .ui-verdict.good { background: var(--ui-good-bg); color: var(--ui-good); }
+.ui-verdict.warn { background: var(--ui-warn-bg); color: var(--ui-warn); }
+.ui-verdict ul { color: var(--ui-fg); margin: 6px 0 0; padding-left: 1.1rem; }
 .ui-eyebrow { display: block; font-size: 0.72rem; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; }
 .ui-word { display: block; font-size: 1.9rem; font-weight: 700; line-height: 1.15; margin: 2px 0 4px; }
 .ui-verdict p { color: var(--ui-fg); margin: 0; }
@@ -109,8 +128,8 @@ h1 { letter-spacing: -0.01em; }
 .ui-scores tbody th { font-weight: 600; }
 .ui-scores tbody tr:last-child > * { border-bottom: 0; }
 .ui-scores tr.flag { background: var(--ui-wash); }
-.ui-scores .mono { font-family: var(--ui-mono); font-size: 0.86rem; font-weight: 500; }
-.ui-meter { display: flex; align-items: center; gap: 10px; }
+.ui-scores .mono { font-family: var(--ui-mono); font-size: 0.86rem; font-weight: 500; white-space: normal; }
+.ui-meter { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 160px; }
 .ui-track { position: relative; width: 112px; height: 8px; border-radius: 4px; background: var(--ui-bg3); flex: none; display: inline-block; }
 .ui-fill { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--ui-fg3); }
 .ui-fill.bad { background: var(--ui-bad); }
@@ -123,6 +142,7 @@ h1 { letter-spacing: -0.01em; }
 .ui-chip.good { background: var(--ui-good-bg); color: var(--ui-good); }
 .ui-chip.bad { background: var(--ui-bad-bg); color: var(--ui-bad); }
 .ui-chip.warn { background: var(--ui-warn-bg); color: var(--ui-warn); }
+.ui-chip.muted { background: var(--ui-bg2); color: var(--ui-fg2); padding-left: 9px; }
 .ui-chip.primary { background: var(--ui-wash); color: var(--ui-primary); padding-left: 9px; }
 
 /* big figures */
@@ -218,12 +238,17 @@ def alert(kind: str, body_html: str, icon_name: str | None = None) -> str:
 
 
 def chip(kind: str, text: str, icon_name: str | None = None) -> str:
-    """Small badge. kind: good, bad, warn or primary."""
+    """Small badge. kind: good, bad, warn, muted or primary."""
     return f'<span class="ui-chip {kind}">{icon(icon_name) if icon_name else ""}{esc(text)}</span>'
 
 
-def result_chip(result: str) -> str:
-    return chip("bad", "Edited", "alert") if result == "EDITED" else chip("good", "Genuine", "check")
+STATE_WORDS = {"GENUINE": "Genuine", "CHECK": "Please check", "EDITED": "Edited"}
+
+
+def result_chip(state: str) -> str:
+    """Badge for EDITED, CHECK or GENUINE."""
+    kind, icon_name = {"EDITED": ("bad", "alert"), "CHECK": ("warn", "warn")}.get(state, ("good", "check"))
+    return chip(kind, STATE_WORDS[state], icon_name)
 
 
 def meter(score: float, cutoff: float | None) -> str:

@@ -1,8 +1,8 @@
 # Payment Receipt Verification
 
 A Streamlit app that checks whether a payment receipt screenshot was **edited**.
-Upload a screenshot from ABA, ACLEDA or WING and the app answers **Genuine** or **Edited**,
-shows a score for each field, and warns if the same receipt was already used.
+Upload a screenshot from ABA, ACLEDA or WING and the app answers **Genuine**, **Please check** or
+**Edited**, shows a score for each field, and warns if the same receipt was already used.
 
 > Class M1 · Team leader: Niem Vannara 
 > Members: Niem Vannara, Thy Sovanrina, Doung Rachana, Chhorn Roththida
@@ -20,7 +20,7 @@ edit, so sellers can be cheated, and checking by eye is slow and misses good fak
 
 | # | Feature | Priority | The user can … | Owner |
 |---|---|---|---|---|
-| 1 | Verify a receipt | Must have | upload a receipt and get a **Genuine / Edited** result, with a score for each field | Niem Vannara |
+| 1 | Verify a receipt | Must have | upload a receipt and get a **Genuine / Please check / Edited** result, with a score for each field | Niem Vannara |
 | 2 | Read receipt details | Must have | have the amount, date and transaction ID read automatically | Thy Sovanrina |
 | 3 | Verification history | Must have | view past checks saved in the database | Doung Rachana |
 | 4 | Duplicate receipt warning | Should have | be warned when the same transaction ID or image was used before | Chhorn Roththida |
@@ -39,18 +39,32 @@ edit, so sellers can be cheated, and checking by eye is slow and misses good fak
 ```
 Receipt screenshot
    │
-   ├─► OCR finds and reads the fields (amount, date, transaction ID, …)
-   │       └─► transaction ID + image fingerprint ─► SQLite ─► duplicate warning
+   ├─► OCR finds and reads the fields (amounts, date, names, accounts, IDs, …)
+   │       ├─► transaction ID + image fingerprint ─► SQLite ─► duplicate warning
+   │       └─► text rules: does the text fit together?
    │
    ├─► tighten each field box to the text, crop it from the screenshot (128 × 512)
    │
    └─► EfficientNet-B0 model ─► a score from 0 to 1 for each field
-            └─► highest field score ≥ 0.36? ─► EDITED, otherwise GENUINE
+
+highest field score ≥ 0.36? ─────────────────────► EDITED
+no, but the text does not fit, a field was not
+found, or the picture is too small? ─────────────► PLEASE CHECK
+otherwise ───────────────────────────────────────► GENUINE
 ```
 
-The model scores the amount, second amount, date and the two account numbers. The transaction ID
-is read for the used-before warning but not scored. The 0.36 cut-off was chosen on 9 real and 12
-hand-edited receipts.
+The model scores every value the app reads. The 0.36 cut-off was chosen on 9 real and 12 hand-edited
+receipts.
+
+The text rules compare the words and numbers on the receipt:
+
+| Rule | Banks |
+|---|---|
+| Every value fits its label ("14.50 $" is not a transaction ID) | all |
+| The two letters in the circle are the first letters of the name at the top | ABA |
+| The big amount at the top is the same as the amount in the rows | all |
+| The name at the top is also in the rows | ACLEDA, ABA ("Received from") |
+| The date is the same as the date inside the ID (KHQR: the time too) | ACLEDA, WING |
 
 The model (version 5) was trained on small pictures of **single values**: values from 29 real
 receipts of our own team, and random values typed in each bank's own font. The edits were made by
@@ -69,14 +83,17 @@ receipt_app/
 │   ├── preprocess.py       # ELA + field cropping
 │   ├── detector.py         # load the model, score each field
 │   ├── ocr.py              # find and read fields
+│   ├── text_rules.py       # does the text on the receipt fit together?
+│   ├── pipeline.py         # one check from start to end
 │   └── db.py               # SQLite: save checks, find duplicates
+├── check_folder.py         # check a whole folder of pictures and count the results (for testing)
 ├── model/
 │   ├── rgb.pt              # the trained model (copy from Google Drive, runs_v5/rgb_aug/best.pt)
 │   ├── metrics.json        # final test results for the Model page (optional)
 │   ├── cutoff_table.csv    # cut-off trade-off table for the Model page (optional)
 │   └── MODEL_CARD.md       # what the model is, how it was trained, limits
 ├── data/
-│   ├── demo/               # synthetic demo receipts ONLY (no real data)
+│   ├── demo/               # demo receipts, synthetic ONLY (no real data). Empty now
 │   └── receipts.db         # created by the app at runtime (not in git)
 ├── docs/
 │   ├── project_scope.md    # scope, features, out of scope
@@ -111,6 +128,13 @@ receipt_app/
    python -m streamlit run app.py
    ```
 
+**Test a whole folder of pictures** (nothing is saved in the History; pictures with "edit" in the name
+count as edited):
+
+```bash
+python check_folder.py "C:/path/to/pictures"
+```
+
 Use `python -m pip` and `python -m streamlit`, not `pip` / `streamlit` on their own: on some Windows
 PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
 
@@ -119,7 +143,7 @@ PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
 | Member | Responsible for |
 |---|---|
 | Niem Vannara | Verify page, connecting all parts (`app.py`) |
-| Thy Sovanrina | Model and field reading (`core/detector.py`, `core/preprocess.py`, `core/ocr.py`), Model page |
+| Thy Sovanrina | Model and field reading (`core/detector.py`, `core/preprocess.py`, `core/ocr.py`, `core/text_rules.py`), Model page |
 | Doung Rachana | Database and History page (`core/db.py`, `pages/1_History.py`) |
 | Chhorn Roththida | Duplicate warning (`core/db.py` duplicate check, on the Verify page) |
 
@@ -170,9 +194,13 @@ PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
 - Detects **edited** receipts only. A receipt made from scratch, or a real receipt sent twice,
   has no edit traces; the duplicate warning covers the second case.
 - A perfect edit (same font, colour and sharpness as the original) cannot be detected.
-- Names are not checked, because the app does not read them.
-- Most WING edits are missed when the picture was made smaller (1 of 10 caught at 900 px wide). Check
-  the original screenshot.
+- The app cannot read Khmer. The model still looks at a Khmer name or date, but the text rules cannot
+  compare it.
+- Small pictures (less than 700 px wide) are always Please check, because the model is often wrong on them.
+  In Telegram, ask for the screenshot as a file, not as a photo.
+- The fee and the kind of transfer (WING) and the exchange rate (ACLEDA) are not checked.
+- The model misses most WING edits when the picture was made smaller (1 of 10 caught at 900 px wide).
+  A changed date is still found by the text rule. Check the original screenshot.
 - All real receipts used for training and checking came from our own team, so accuracy on other
   people's receipts may be lower.
 - Supports the three receipt layouts we collected (ABA, ACLEDA, WING). If a bank changes its font,
@@ -182,7 +210,8 @@ PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
 
 | Part | Status |
 |---|---|
-| Model | v5 (one model, `rgb.pt`, cut-off 0.36). Final test: 37 of 37 edited receipts caught, 1 of 18 real ones flagged (in the app: 34 of 37 and 2 of 18); weak on small WING pictures (see `model/MODEL_CARD.md`) |
-| OCR / field reading | Reads all six synthetic templates, including ACLEDA in Khmer |
+| Model | v5 (one model, `rgb.pt`, cut-off 0.36). Final test: 37 of 37 edited receipts caught, 1 of 18 real ones flagged; weak on small WING pictures (see `model/MODEL_CARD.md`) |
+| OCR / field reading | Reads names, IDs, accounts, amounts and dates on all 14 layouts we collected, including ACLEDA in Khmer |
+| Text rules | Done (5 rules). The app with the rules still has to run on the final test set |
 | Database | Done (history, used-before warning) |
 | Streamlit pages | Done (Verify, History, Model) |

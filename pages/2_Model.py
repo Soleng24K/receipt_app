@@ -82,13 +82,16 @@ def trade_off_chart(table: pd.DataFrame, cut: float, recall: float, false_alarm:
 STEPS_HTML = """
 <ol class="ui-steps">
   <li><div><strong>Find the fields.</strong> OCR works out the bank layout and finds the box and text of
-    each field: amount, second amount, date, from account, to account and transaction ID.</div></li>
+    each field: the amounts, the date, names, accounts, IDs and the bank.</div></li>
   <li><div><strong>Crop each field.</strong> The OCR box is tightened to the text, padded a little, cut
     from the screenshot, and fitted into 128 × 512 pixels.</div></li>
   <li><div><strong>Score each field.</strong> An EfficientNet-B0 model looks at each crop and gives the
-    chance, from 0 to 1, that the field was edited. The transaction ID is not scored.</div></li>
+    chance, from 0 to 1, that the field was edited.</div></li>
+  <li><div><strong>Compare the text.</strong> Every value must fit its label, both amounts and both names
+    must be the same, and the date must fit the date inside an ACLEDA or WING ID.</div></li>
   <li><div><strong>Decide.</strong> If the highest field score reaches the cut-off, the receipt is Edited.
-    Otherwise it is Genuine.</div></li>
+    If the text does not fit, a field was not found or the picture is too small, the result is Please
+    check. Otherwise it is Genuine.</div></li>
 </ol>"""
 
 DATA_HTML = """
@@ -104,12 +107,13 @@ LIMITS_HTML = """
 <ul class="ui-lims">
   <li>All real receipts came from our own team, so accuracy on other people's receipts may be lower.</li>
   <li>Cannot catch a perfect edit, with the same font, colour and sharpness as the original.</li>
-  <li>Does not check names, because the app does not read them.</li>
+  <li>Cannot read Khmer. It checks the pixels of a Khmer name or date, but not the text.</li>
   <li>Cannot catch a receipt made from scratch, or a real receipt sent twice. The used-before warning
     covers the second case.</li>
   <li>Works only for the three layouts it was trained on. If a bank changes its font, the model needs
     new training.</li>
-  <li>A shrunk or forwarded screenshot loses editing traces, most of all on WING receipts.</li>
+  <li>A shrunk or forwarded screenshot loses editing traces, most of all on WING receipts. A picture less
+    than 700 pixels wide is always Please check.</li>
 </ul>"""
 
 
