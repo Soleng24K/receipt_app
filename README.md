@@ -48,9 +48,11 @@ Receipt screenshot
    │
    └─► EfficientNet-B0 model ─► a score from 0 to 1 for each field
 
-highest field score ≥ 0.36, or a label was
+a field score ≥ 0.36, also when the field is cut
+a little larger or smaller, or a label was
 changed? ────────────────────────────────────────► EDITED
-no, but a row or the text does not fit, a field
+no, but a score ≥ 0.36 on some cuts only, a row
+or the text does not fit, a field
 was not found, or the picture is too small? ─────► PLEASE CHECK
 otherwise ───────────────────────────────────────► GENUINE
 ```
@@ -207,6 +209,8 @@ PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
   compare it, and labels in Khmer are not checked.
 - A real receipt with rows we have not seen yet gets Please check, until its labels are added to
   `config.ROW_LABELS`.
+- Some real receipts, most often from ACLEDA, get Please check (12 of 60) or Edited (3 of 60), because the model is not
+  sure about a value. Compare the payment with the bank app.
 - Small pictures (less than 700 px wide) are always Please check, because the model is often wrong on them.
   In Telegram, ask for the screenshot as a file, not as a photo.
 - Text outside the groups is not checked: the logo, the footer, and the kind of transfer on WING receipts.
@@ -222,7 +226,7 @@ PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
 | Part | Status |
 |---|---|
 | Model | v5 (one model, `rgb.pt`, cut-off 0.36). Final test: 37 of 37 edited receipts caught, 1 of 18 real ones flagged; weak on small WING pictures (see `model/MODEL_CARD.md`) |
-| OCR / field reading | Reads names, IDs, accounts, amounts and dates on the 14 layouts we collected first and 6 more, including ACLEDA in Khmer |
-| Layout, groups and text rules | Done. Final test of the whole app: 37 of 37 edited receipts caught, but 8 of 18 real ones flagged (all 5 WING receipts, because of the fee, and 3 ACLEDA) and 2 Please check. The fee was fixed after this test |
+| OCR / field reading | Reads names, IDs, accounts, amounts and dates on all layouts in `config.ROW_LABELS`, including ACLEDA in Khmer |
+| Layout, groups and text rules | Done. Final test of the whole app: 37 of 37 edited receipts caught, but 8 of 18 real ones flagged (all 5 WING receipts, because of the fee, and 3 ACLEDA) and 2 Please check. The fee was fixed and the second look was added after this test |
 | Database | Done (history, used-before warning) |
 | Streamlit pages | Done (Verify, History, Model) |

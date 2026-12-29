@@ -24,6 +24,10 @@ DEMO_DIR = DATA_DIR / "demo"
 # train.py (v5) chose it on receipts the model never trained on (9 real, 12 edited by hand), and it
 # is the "cutoff" in runs_v5/rgb_aug/metrics.json. Change the model and the cut-off together.
 RECEIPT_CUTOFF = 0.36
+# The second look: a value at or above the cut-off is cut again with these margins (left, top, right, bottom, as
+# parts of the normal padding). Only when the model marks it on every cut is it "edited", else "please check".
+# The training code used margins of 0.5 to 1.7, so the model knows all of these cuts.
+SECOND_LOOK = ((0.6, 0.6, 0.6, 0.6), (1.6, 1.6, 1.6, 1.6), (0.6, 1.6, 1.6, 0.6), (1.6, 0.6, 0.6, 1.6))
 
 # --- Preprocessing (must match cut() and fit() in make_data.py, the v5 training code) ----------
 ELA_QUALITY = 90          # re-save as JPEG at this quality
@@ -70,6 +74,9 @@ FIELDS: dict[str, str] = {
     "exchange_rate": "Exchange rate",
     "outlet": "Outlet",
     "remark": "Remark",
+    "apv": "Approval code",
+    "purchase": "Purchase number",
+    "trx_no": "Transaction number",
     "other": "Other value",  # the value of a row whose label the app does not know
 }
 
@@ -121,24 +128,33 @@ FIELD_LABELS: dict[str, tuple[str, ...]] = {
     "exchange_rate": ("exchange rate",),
     "outlet": ("outlet",),
     "remark": ("remark", "purpose"),
+    "apv": ("apv",),
+    "purchase": ("purchase #",),
 }
 
 # Values that are words, so they are also taken when they have no digit in them.
 WORD_FIELDS: tuple[str, ...] = ("sender", "receiver", "bank", "name_top", "fee", "outlet", "remark")
 
+# The rows of ABA receipts after the first one.
+_ABA_ROWS: tuple[tuple[str, ...], ...] = (
+    ("From account", "Original amount", "Reference #", "To account", "Transaction date"),
+    ("From account", "Original amount", "Reference #", "Sender", "To account", "Transaction date"),
+    ("Consumer ID", "External #", "From account", "Original amount", "Reference #", "Transaction date"),  # bill
+    ("Bakong hash #", "Bank", "From account", "Original amount", "Reference #", "Seller", "Transaction date"),
+    ("APV", "From account", "Original amount", "Purchase #", "Reference #", "Seller", "Transaction date"),  # paid in a shop
+    # Received by a shop
+    ("Bank", "Original amount", "Outlet", "Payer", "Reference #", "To account", "Transaction #", "Transaction date",
+     "Transaction hash #"),
+    ("Bank", "Original amount", "Outlet", "Payer", "Reference #", "To account", "Transaction date", "Transaction hash #"),
+    ("Bank", "Original amount", "Outlet", "Payer", "Reference #", "Remark", "To account", "Transaction date",
+     "Transaction hash #"),
+)
 # The groups: one row is one group, a label and its value. These are the labels of every layout we know, from
 # top to bottom ("" = a label in Khmer, which the app cannot read). A bank always prints the same labels in
 # the same letters, so another label is a sign of editing (core/groups.py). Add a new layout here.
 ROW_LABELS: dict[str, tuple[tuple[str, ...], ...]] = {
-    "ABA": (
-        ("Trx. ID", "From account", "Original amount", "Reference #", "To account", "Transaction date"),
-        ("", "From account", "Original amount", "Reference #", "To account", "Transaction date"),
-        ("Trx. ID", "From account", "Original amount", "Reference #", "Sender", "To account", "Transaction date"),
-        ("Trx. ID", "Consumer ID", "External #", "From account", "Original amount", "Reference #", "Transaction date"),
-        ("", "Bakong hash #", "Bank", "From account", "Original amount", "Reference #", "Seller", "Transaction date"),
-        ("Trx. ID", "Bank", "Original amount", "Outlet", "Payer", "Reference #", "Remark", "To account",
-         "Transaction date", "Transaction hash #"),
-    ),
+    # The first label is "Trx. ID", or the same in Khmer.
+    "ABA": tuple((first, *rows) for rows in _ABA_ROWS for first in ("Trx. ID", "")),
     "ACLEDA": (
         ("External Txn Ref", "Date", "Receiver", "Account No.", "Amount", "Paid From", "Account No.", "From Bank",
          "Reference No."),
@@ -157,6 +173,9 @@ ROW_LABELS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("Date and Time", "Amount", "Fee", "Total", "Transaction ID"),
     ),
 }
+# Labels that only core/groups.py looks for. "Transaction #" is too short for FIELD_LABELS: the titles of ACLEDA and
+# WING start with the same word.
+ROW_ONLY_LABELS: dict[str, str] = {"Transaction #": "trx_no"}
 # The title at the top. It is always there (ABA has one only for transfers, so it is not in this list).
 TITLES: dict[str, tuple[str, ...]] = {
     "ACLEDA": ("Transaction KHQR from", "Transaction QR from"),
@@ -168,6 +187,9 @@ LABEL_ALIKE = 0.75        # how much of a label must be the same letters. OCR ca
 LABEL_READABLE = 0.5      # OCR is less sure than this about labels in Khmer (0.49 at most on our receipts)
 LABEL_READABLE_IN_KHMER = 0.8  # the same for receipts where all labels are in Khmer. Higher, to be on the safe side
 NAME_READABLE = 0.2       # OCR is less sure than this about names in Khmer (0.12 at most). Latin names have 0.26 or more
+DIGIT_NAME_READABLE = 0.5  # the same for a name that is read as digits, which OCR does with some Khmer names (0.4 at most)
+CIRCLE_SIZE = 0.35        # the letters in the ABA circle are at least this high, compared with the big amount (0.42 on
+                          # our receipts). The text in a shop logo is smaller (0.28)
 LABEL_SIZE_DIFFERENCE = 0.1  # letters of a label differ by 1 pixel at most on our real receipts
 FOOTER_WORDS = ("call center", "disclaimer")  # lines below the rows
 ROWS_ABOVE = 1.25         # a line this many rows above the first known label can be a row. WING logos are at 1.4

@@ -3,13 +3,14 @@
 1. OCR finds the layout and the fields             (core.ocr)
 2. Does every row have the right label?              (core.groups)
 3. ELA on the full image, then crops of the scored fields (core.preprocess)
-4. The model scores each field                       (core.detector)
+4. The model scores each field, and looks a second time at a marked one (core.detector)
 5. Does the text agree with itself?                  (core.text_rules)
 6. Look for an earlier check, then save this one     (core.db)
 
-The result is EDITED when the model flags a value, or when a label was changed. When nothing is flagged, but
-there is a warning, the state is CHECK ("Please check"): a row or a text rule has a problem, a value was not
-found, the layout is not known, or the picture is too small for the model. The green result is only for
+The result is EDITED when the model flags a value on every cut (config.SECOND_LOOK), or when a label was changed.
+When nothing is flagged, but there is a warning, the state is CHECK ("Please check"): the model marks a value on
+some cuts only, a row or a text rule has a problem, a value was not found, the layout is not known, or the
+picture is too small for the model. The green result is only for
 receipts where every value of config.MUST_FIND was found and nothing looks wrong.
 
 The OCR reader and the scoring function are passed in, so tests can use stand-ins and the page
@@ -58,7 +59,9 @@ class CheckResult:
     duplicate: db.Duplicate | None
     rules: list[text_rules.Rule] = dc_field(default_factory=list)
     missing: list[str] = dc_field(default_factory=list)  # values that every receipt of this bank has
-    unsure: list[str] = dc_field(default_factory=list)   # flagged, but it is a Khmer date or a small picture
+    # flagged, but it is a Khmer date or name, a small picture, or in `moving`
+    unsure: list[str] = dc_field(default_factory=list)
+    moving: list[str] = dc_field(default_factory=list)   # flagged on the normal cut, but not on every cut
     small: bool = False                                  # less wide than config.MIN_WIDTH
     rows: list[groups.Group] = dc_field(default_factory=list)  # the groups: a label and its value
     layout_problems: list[str] = dc_field(default_factory=list)  # a missing row or a changed title
@@ -128,6 +131,20 @@ def _not_scored(name: str, text: str) -> bool:
     return word is not None and not any(c.isdigit() for c in text) and ocr.alike(text, word) >= config.LABEL_ALIKE
 
 
+def _moving(image: Image.Image, marked: dict[str, Box], scorer: Scorer, cutoff: float) -> list[str]:
+    """The second look: which marked values does the model not mark on every cut of config.SECOND_LOOK?
+
+    On some real receipts the score falls from 0.9 to 0.0 when the cut is a few pixels wider. One low score is
+    enough, so such a value is not cut again.
+    """
+    sure = dict(marked)
+    for margins in config.SECOND_LOOK:
+        if sure:
+            scores = scorer(preprocess.prepare_fields(image, sure, margins))
+            sure = {name: box for name, box in sure.items() if scores[name] >= cutoff}
+    return [name for name in marked if name not in sure]
+
+
 def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: float,
                    db_path: Path | None = None,
                    on_step: Callable[[str], None] | None = None) -> CheckResult:
@@ -158,11 +175,15 @@ def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: 
     n = len(inputs)
     step(f"Scoring {n} field{'s' if n != 1 else ''} with the model")
     scores = scorer(inputs)
-    # The model is often wrong on small pictures, and the app cannot read a Khmer date. So a flagged value is
-    # "please check" there and not "edited".
+    # The model is often wrong on small pictures, and it saw few dates and names in Khmer, which the app cannot
+    # read. So a flagged value is "please check" there and not "edited".
     small = image.width < config.MIN_WIDTH
+    khmer = [name for name, f in fields.items() if ocr.unreadable_name(f)]
     unsure = [name for name, score in scores.items()
-              if score >= receipt_cutoff and (small or fields[name].text == ocr.KHMER_DATE_TEXT)]
+              if score >= receipt_cutoff and (small or name in khmer or fields[name].text == ocr.KHMER_DATE_TEXT)]
+    moving = _moving(image, {name: to_score[name] for name, score in scores.items()
+                             if score >= receipt_cutoff and name not in unsure}, scorer, receipt_cutoff)
+    unsure += moving
     sure = {name: score for name, score in scores.items() if name not in unsure}
     result = detector.decide(sure, receipt_cutoff) if sure else detector.GENUINE
     if any(g.status == groups.EDITED for g in rows) and not small:
@@ -170,7 +191,7 @@ def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: 
 
     step("Comparing the text")
     rules = text_rules.check_text(layout, {name: f.text for name, f in fields.items()}, ocr.find_circle(items, fields),
-                                  [name for name, f in fields.items() if f.confidence < config.NAME_READABLE])
+                                  khmer)
     missing = [name for name in config.MUST_FIND.get(layout or "", ())
                if name not in fields and not (name == "amount2" and "debit" in fields)]
 
@@ -191,6 +212,7 @@ def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: 
         rules=rules,
         missing=missing,
         unsure=unsure,
+        moving=moving,
         small=small,
         rows=rows,
         layout_problems=groups.layout_problems(items, rows, layout),

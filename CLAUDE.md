@@ -48,7 +48,7 @@ If the app prepares images differently, the model gives wrong answers **without 
 | Input | RGB (3) then ELA (3), each normalised with ImageNet mean/std. The v5 model reads the **RGB channels only** |
 | Model | one torchvision EfficientNet-B0, 3 channels, Dropout + Linear(1) head: `model/rgb.pt` (`runs_v5/rgb_aug/best.pt`) |
 | Field score | sigmoid(model(RGB crop)) |
-| Receipt result | EDITED if the highest field score ≥ `config.RECEIPT_CUTOFF` (**0.36**); see "Three results" |
+| Receipt result | EDITED if a field score ≥ `config.RECEIPT_CUTOFF` (**0.36**) on the normal cut **and** on the four cuts of the second look; see "Three results" |
 
 `crop_box()` and `fit()` in `core/preprocess.py` do the same as the v5 training code. `ink_box()` is
 from v4: it turns loose OCR boxes into the tight boxes v5 was trained on. `tests/test_preprocess.py`
@@ -62,12 +62,17 @@ Every value the app reads is scored (`config.SCORED_FIELDS`): the value of every
 name at the top. The model learned all of them. It did **not** learn labels: it calls every label edited, so
 never give it a label. One value is not scored: the fee when it only says "Free" (`config.NOT_SCORED_TEXT`).
 
+**The second look** (`_moving()` in `core/pipeline.py`): a marked value is cut again with the four margins of
+`config.SECOND_LOOK`, which are inside the range of the training (0.5 to 1.7 times the padding). If one of these
+scores is below the cut-off, the value is "not sure" and the result is Please check. Never make it Genuine: some
+real edits fail the second look too. The score on the page is always the one of the normal cut.
+
 ## Three results
 
 | Result | When |
 |---|---|
-| **Edited** (red) | the model flags at least one value, or a label was changed |
-| **Please check** (orange) | no value is flagged, but a row, the layout or a text rule has a problem, a value of `config.MUST_FIND` was not found, a Khmer date is flagged, or the layout is not known. Also every picture less than `config.MIN_WIDTH` (700 px) wide |
+| **Edited** (red) | the model flags at least one value on every cut, or a label was changed |
+| **Please check** (orange) | no value is flagged, but a row, the layout or a text rule has a problem, a value of `config.MUST_FIND` was not found, a value is flagged on some cuts only, a Khmer date or name is flagged, or the layout is not known. Also every picture less than `config.MIN_WIDTH` (700 px) wide |
 | **Genuine** (green) | nothing is flagged, every value of `config.MUST_FIND` was found, and no text rule has a problem |
 
 Never show the green result when a value was not found: nobody looked at it, so an edit can hide there.
@@ -85,7 +90,8 @@ top to bottom. A bank always prints the same labels in the same order and in the
 - A long ACLEDA "Purpose" goes on on a second line without a label. That line is fine and is scored too.
 - Labels in Khmer cannot be read, so they are not checked (OCR is less than 50% sure about them).
 
-When a real receipt of a new layout comes in, add its labels to `config.ROW_LABELS`.
+When a real receipt of a new layout comes in, add its labels to `config.ROW_LABELS`. Every label also needs a
+field in `config.FIELD_LABELS` (or `config.ROW_ONLY_LABELS`), so the model scores its value.
 
 ### Text rules (`core/text_rules.py`)
 
@@ -94,10 +100,11 @@ The text rules look at the words and numbers, not at the pixels. A problem is on
 "not checked".
 
 1. Every value fits its label: "14.50 $" is not a transaction ID (`fits_label`).
-2. ABA: the two letters in the circle are the first letters of the name at the top.
+2. ABA: the two letters in the circle are the first letters of the name at the top. Small letters in a shop logo
+   do not count (`config.CIRCLE_SIZE`).
 3. The big amount at the top is the same as the amount in the rows.
 4. The name at the top is also in the rows (ACLEDA, and ABA receipts with "Received from"). Names that OCR could
-   not read (`config.NAME_READABLE`), like a name in Khmer, are not compared.
+   not read (`ocr.unreadable_name`), like a name in Khmer, are not compared.
 5. ACLEDA and WING write the day of the payment inside the ID, and it is the same as the date:
 
 | ID | Where the day is |
@@ -150,7 +157,8 @@ Create the table automatically on first run. Use parameterised queries only.
   because of that result.
 - The app (OCR, preprocessing, detector, database, three pages) is on `main`
   (shared look in `ui.py`, end-to-end check in `core/pipeline.py`).
-- Field finding reads the 14 layouts we collected first, 6 more from new real receipts, and the six v4 templates (`tests/ocr_samples/` holds
+- Field finding reads the 14 layouts we collected first, more from new real receipts (all in `config.ROW_LABELS` and
+  `config.KHMER_ACLEDA_ROWS`), and the six v4 templates (`tests/ocr_samples/` holds
   EasyOCR output for each of the six).
   Layouts are recognised by label words, because the bank names on synthetic receipts are random.
   ACLEDA receipts in Khmer are read by row order (`KHMER_ACLEDA_ROWS`): EasyOCR cannot read Khmer.

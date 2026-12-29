@@ -31,19 +31,21 @@ VALUES = {  # field: values as OCR reads them, also with wrong letters
     "amount": ["-12.44 USD", "17,500.00 KHR", "25,000 $", "S177.59", "0.61USD", "99,OO0KHR", "90s"],
     "amount2": ["+25,000 KHR", "24.50 #Q48", "24.50 4Q45", "- $8.50"],
     "trx_id": ["61111111111", "111111126074ABCD", "a1b2c3d4", "1OOFT38368352463"],
-    "id2": ["100FT31111111111", "20260315091011123"],
+    "id2": ["100FT31111111111", "20260315091011123", "KHQR_1111222233334"],
     "date": ["Mar 15, 2026 06.45 PM", "15-3-2026 | 08.42.38 PM", "15-Mar-2026 | 03:14 PM", KHMER_DATE_TEXT],
     "from_account": ["001 111 222", "011 *## 560 (KHR)", "012***887(USD)"],
     "to_account": ["CHAN BOPHA (001222333)", "010 111 222 (4nun)"],
     "name_top": ["SOK DARA", "n 0181n"],
     "bank": ["ABA Bank"],
+    "apv": ["123456"],
+    "purchase": ["111122223333444", "1-112233", "1122A3B444CD5E6F"],
 }
 
 
 def test_every_value_must_fit_its_label() -> None:
     assert all(fits_label(field, text) for field, texts in VALUES.items() for text in texts)
-    for text in ("14.50 $", "14.50$", "15-Mar-2026", "SOK DARA"):
-        assert not fits_label("trx_id", text)
+    for text in ("14.50 $", "14.50$", "15-Mar-2026", "15-03-2026", "SOK DARA"):
+        assert not any(fits_label(field, text) for field in ("trx_id", "apv", "purchase"))
     kinds = {"amount": "amount", "amount2": "amount", "trx_id": "id", "id2": "id", "date": "date",
              "from_account": "account", "to_account": "account", "name_top": "name", "bank": "name"}
     typical = {"amount": "14.50 USD", "date": "15-Mar-2026 09:10 AM", "id": "61111111111"}
@@ -79,6 +81,14 @@ def test_both_amounts_must_be_the_same() -> None:
     assert status("ACLEDA", {"amount": "24.95 $", "debit": "-101,000 KHR"}, "same amount") == "not checked"
 
 
+def test_amount_with_a_lost_digit_is_not_compared() -> None:
+    for a, b in (("-7.4 USD", "7.14 USD"), ("7.14 USD", "7.1 USD")):  # a bank prints two decimals: OCR lost one of them
+        assert same_amount(a, b) is None, (a, b)
+    assert same_amount("-7.4 USD", "7.40 USD") is True
+    for a, b in (("-7.4 USD", "7.15 USD"), ("-17.4 USD", "7.14 USD"), ("-7.14 USD", "7.15 USD"), ("714 USD", "7.14 USD")):
+        assert same_amount(a, b) is False, (a, b)
+
+
 def test_both_names_must_be_the_same() -> None:
     assert status("ABA", {**ABA, "sender": "CHAN BOPHA"}, "same name") == "problem"
     assert status("ABA", {**ABA, "sender": "S0K DARA"}, "same name") == "ok"  # one letter read wrong
@@ -87,6 +97,9 @@ def test_both_names_must_be_the_same() -> None:
     assert status("ACLEDA", khmer, "same name") == "problem"
     [rule] = [r for r in check_text("ACLEDA", khmer, unreadable={"name_top", "sender"}) if r.name == "same name"]
     assert rule.status == "not checked"
+    names = {**ABA, "name_top": "6 n1", "receiver": "61088"}  # a Khmer name that is read as digits
+    assert "kind of value" in {r.name for r in problems(check_text("ABA", names, "SD"))}
+    assert problems(check_text("ABA", names, "SD", unreadable={"name_top", "receiver"})) == []
     assert "problem" in {r.status for r in check_text("ACLEDA", {**KHQR, "name_top": "LY MONY"}, unreadable={"trx_id"})}
 
 

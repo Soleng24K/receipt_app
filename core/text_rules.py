@@ -75,8 +75,10 @@ def fits_label(name: str, text: str) -> bool:
     """Is this the kind of value that belongs to the field? Not strict, because OCR can read a letter wrong."""
     t = re.sub(r"\s", "", text)
     money = re.fullmatch(r"[-+]?(S|\$|USD|KHR)?\d[\d,]*\.\d{2}(\$|USD|KHR)?", t, re.I) is not None
-    if name in ("trx_id", "id2"):
-        return re.fullmatch(r"(?=.*\d)[A-Za-z0-9]{6,}", t) is not None
+    if name in ("trx_id", "id2", "apv", "trx_no"):  # ABA has IDs like KHQR_1111222233334
+        return re.fullmatch(r"(?=.*\d)[A-Za-z0-9_]{6,}", t) is not None
+    if name == "purchase":  # every shop has its own kind of number, with letters or a "-" in it
+        return re.fullmatch(r"(?=.*\d)[A-Za-z0-9_-]{6,}", t) is not None and read_day(text) is None
     if name == "merchant_id":  # a number, or a Bakong ID like 0011122233@1112223
         return re.fullmatch(r"(?=.*[\d@])[A-Za-z0-9@._]{6,}", t) is not None and not money
     if name == "hash":  # letters a-f and digits. OCR can read every digit as a letter
@@ -136,6 +138,10 @@ def same_amount(a: str | None, b: str | None) -> bool | None:
         return None
     if x == y:
         return True
+    for one, other in ((a, y), (b, x)):  # "7.4" and "7.14": banks print two decimals, so OCR lost one of them
+        lost, (whole, cents) = re.search(r"(\d[\d,]*)\.(\d)(?!\d)", str(one)), f"{other:.2f}".split(".")
+        if lost and lost[1].replace(",", "") == whole and lost[2] in cents:
+            return None
     small, big = sorted((x, y))
     if f"{big:.2f}" in (f"5{small:.2f}", f"8{small:.2f}"):    # OCR can read the $ in front as 5 or 8
         return re.fullmatch(r"\W*[\d.,]+", str(a if x == big else b).strip()) is not None  # then no other sign is left
@@ -162,13 +168,13 @@ def check_text(layout: str | None, texts: dict[str, str], circle: str | None = N
                unreadable: Collection[str] = ()) -> list[Rule]:
     """Compare the texts of the fields (keys of config.FIELDS). `circle` = the letters in the ABA circle.
 
-    `unreadable` = names that OCR could not read, like a name in Khmer. They are not compared with another name.
+    `unreadable` = names that OCR could not read, like a name in Khmer. They are not compared with anything.
     """
     texts = {f: text for f, text in texts.items() if f in config.FIELDS and text.strip()}
-    wrong = tuple(f for f in texts if not fits_label(f, texts[f]))
+    wrong = tuple(f for f in texts if f not in unreadable and not fits_label(f, texts[f]))
     rules = [_rule("kind of value", wrong or tuple(texts), not wrong,
                    "Another kind of value than expected: " + ", ".join(config.FIELDS[f] for f in wrong) + ".")]
-    if layout == "ABA" and circle:
+    if layout == "ABA" and circle and "name_top" not in unreadable:
         words = re.findall(r"[A-Z]+", texts.get("name_top", "").upper())
         first = {w[0] + v[0] for w in words[:1] for v in words[1:]}  # first word with any later word
         rules.append(_rule("circle and name", ("name_top",), circle in first if first else None,
