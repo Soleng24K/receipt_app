@@ -7,7 +7,7 @@
 - fit(crop, fill) -> crop resized to 128 x 512 without stretching (same as make_data.py)
 - crop_field(image, ela, box) -> RGB and ELA crops, each fitted to 128 x 512
 - to_input(rgb_crop, ela_crop) -> 6-channel normalised input (numpy, so no torch is needed here)
-- prepare_fields(image, boxes) -> model input for every field box
+- prepare_fields(image, boxes, margins) -> model input for every field box
 Owner: Thy Sovanrina.
 
 The v5 model reads the RGB channels only. The ELA channels are still made, the same way as in
@@ -15,7 +15,8 @@ training, so an RGB + ELA model can be used again.
 
 crop_box() and fit() do the same as cut() and fit() in the v5 training code. ink_box() comes from
 v4: v5 was trained on tight boxes, and ink_box() gives those. tests/test_preprocess.py checks them
-against the training code, so do not change them without retraining.
+against the training code, so do not change them without retraining. `margins` (left, top, right,
+bottom, as parts of the padding) is only for the second look of core/pipeline.py: see config.SECOND_LOOK.
 """
 
 from __future__ import annotations
@@ -28,6 +29,8 @@ from PIL import Image
 from core import config
 
 Box = tuple[int, int, int, int]  # x0, y0, x1, y1 in pixels, x1/y1 exclusive
+Margins = tuple[float, float, float, float]  # left, top, right, bottom, as parts of the padding
+NORMAL: Margins = (1, 1, 1, 1)
 
 _MEAN = np.array(config.IMAGENET_MEAN, dtype=np.float32).reshape(3, 1, 1)
 _STD = np.array(config.IMAGENET_STD, dtype=np.float32).reshape(3, 1, 1)
@@ -123,17 +126,18 @@ def field_padding(image_width: int) -> float:
     return config.FIELD_PAD_PX * (image_width / config.PAD_REF_WIDTH)
 
 
-def padded_box(box: tuple, image_size: tuple[int, int]) -> tuple[float, float, float, float]:
+def padded_box(box: tuple, image_size: tuple[int, int], margins: Margins = NORMAL) -> tuple[float, float, float, float]:
     """Grow a box by the padding and keep it inside the image."""
     width, height = image_size
     pad = field_padding(width)
     x0, y0, x1, y1 = box
-    return max(0, x0 - pad), max(0, y0 - pad), min(width, x1 + pad), min(height, y1 + pad)
+    left, top, right, bottom = (pad * m for m in margins)
+    return max(0, x0 - left), max(0, y0 - top), min(width, x1 + right), min(height, y1 + bottom)
 
 
-def crop_box(image: Image.Image, box: tuple) -> Box:
+def crop_box(image: Image.Image, box: tuple, margins: Margins = NORMAL) -> Box:
     """The area cut out for the model: ink box + padding, cut to whole pixels with int() as in v5."""
-    x0, y0, x1, y1 = padded_box(ink_box(image, box), image.size)
+    x0, y0, x1, y1 = padded_box(ink_box(image, box), image.size, margins)
     return int(x0), int(y0), int(x1), int(y1)
 
 
@@ -147,7 +151,8 @@ def fit(crop: Image.Image, fill: tuple[int, int, int]) -> Image.Image:
     return canvas
 
 
-def crop_field(image: Image.Image, ela: Image.Image, box: tuple) -> tuple[Image.Image, Image.Image]:
+def crop_field(image: Image.Image, ela: Image.Image, box: tuple,
+               margins: Margins = NORMAL) -> tuple[Image.Image, Image.Image]:
     """Cut one field from the RGB and ELA images, each fitted to 128 x 512.
 
     RGB padding uses the crop's pixel at (1, 1); ELA padding is black.
@@ -155,7 +160,7 @@ def crop_field(image: Image.Image, ela: Image.Image, box: tuple) -> tuple[Image.
     rgb = to_rgb(image)
     if rgb.size != ela.size:
         raise ValueError("The ELA image must be the same size as the receipt image.")
-    area = crop_box(rgb, box)
+    area = crop_box(rgb, box, margins)
     if area[2] <= area[0] or area[3] <= area[1]:
         raise ValueError(f"Field box {box} is empty or outside the image.")
     rgb_crop, ela_crop = rgb.crop(area), ela.crop(area)
@@ -176,7 +181,7 @@ def to_input(rgb_crop: Image.Image, ela_crop: Image.Image) -> np.ndarray:
     return np.concatenate([_normalise(rgb_crop), _normalise(ela_crop)], axis=0).astype(np.float32)
 
 
-def prepare_fields(image: Image.Image, boxes: dict[str, Box]) -> dict[str, np.ndarray]:
+def prepare_fields(image: Image.Image, boxes: dict[str, Box], margins: Margins = NORMAL) -> dict[str, np.ndarray]:
     """Model input for every field box. ELA is computed once on the full image, before cropping."""
     ela = ela_image(image)
-    return {name: to_input(*crop_field(image, ela, box)) for name, box in boxes.items()}
+    return {name: to_input(*crop_field(image, ela, box, margins)) for name, box in boxes.items()}

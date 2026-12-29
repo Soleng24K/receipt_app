@@ -3,8 +3,9 @@
 ## What it does
 
 Given one cropped field of a payment receipt (an amount, date, name, account, ID, bank or hash), it
-outputs the probability that the field was **edited**. A receipt is EDITED if its highest field score is
-at least **0.36**.
+outputs the probability that the field was **edited**. A receipt is EDITED if a field score is at
+least **0.36**, also when the app cuts the field a little larger and smaller (the second look). If it is 0.36 or more
+on the normal cut only, the result is Please check.
 
 ## Model (version 5)
 
@@ -149,6 +150,21 @@ ROC-AUC of v5 on the pictures as they are: 0.978 per value, 0.998 per receipt (v
   This is optimistic, because we fixed the problems we saw on them. On the 68 receipts that were new when we first
   tried the fixes, 56 were Genuine and 12 Please check. The first set and the 60 ACLEDA receipts give the same result as
   before. We have few edited ABA receipts of the new layouts, so we do not know how well the app finds edits there.
+- **The second look was added on 29 Dec 2026.** A marked value is cut again with four other margins, and it is Edited only
+  when the model marks it every time. Else it is Please check, never Genuine:
+
+  | | | Edited | Please check | Genuine |
+  |---|---|---|---|---|
+  | 60 real ACLEDA receipts | before | 15 | 0 | 45 |
+  | | **now** | **3** | **12** | **45** |
+  | 180 edited values on these receipts | before | 168 | 0 | 12 |
+  | | **now** | **154** | **14** | **12** |
+  | 90 edited values on the real receipts of the first set (all banks) | before | 84 | 0 | 6 |
+  | | **now** | **74** | **10** | **6** |
+
+  The edited values were made by the code of the training (`make_data.py`), so the model knows this kind of edit and the
+  numbers are optimistic. They show what the second look changes, not how good the model is. The 60 pictures of the
+  first set, with the edits made by hand, give the same result as before. Set 2 was not run again.
 - **3 of the 20 receipts were also in the training data** (`acleda_101`, `acleda_102`, `wing_105`).
   Without them v5 gets 31 of 31 and 0 of 15 as they are, 28 of 31 and 2 of 15 in the app before,
   31 of 31 and 6 of 15 (and 1 Please check) in the app of 28 Dec, 29 of 31 and 0 of 15 as JPEG, and 24 of 31 and 1 of 15 at 900 px.
@@ -171,8 +187,8 @@ Earlier runs on synthetic receipts, for reference:
 - **The app flags too many real receipts.** On the final test it marked 8 of 18 real receipts as Edited: all 5
   WING receipts, because of the fee, and 3 of 8 ACLEDA receipts. The model with exact boxes flagged 1 of 18.
   The fee is fixed since then, but the model still marks 15 of 60 other real ACLEDA receipts, most often the name at
-  the top or an amount. An Edited result on an ACLEDA receipt must be checked in the bank app. The open problems are
-  in `docs/known_issues.md`.
+  the top or an amount. With the second look 3 of them are Edited and 12 Please check. Check both results in the bank
+  app. The open problems are in `docs/known_issues.md`.
 - All real receipts come from our own team, and the check set is small. Test it on receipts from
   other people.
 - A perfect edit (same font, colour and sharpness as the original) cannot be seen in the picture. An example
