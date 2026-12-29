@@ -32,6 +32,9 @@ FIELD_IN_SENTENCE = {
     "exchange_rate": "exchange rate",
     "outlet": "outlet",
     "remark": "remark",
+    "apv": "approval code",
+    "purchase": "purchase number",
+    "trx_no": "transaction number",
     "other": "value in a row that the app does not know",
 }
 

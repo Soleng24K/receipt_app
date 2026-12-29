@@ -21,12 +21,12 @@ ITEMS = [
 
 
 class FakeReader:
-    def __init__(self, items: list[tuple[str, tuple[int, int, int, int]]]) -> None:
-        self.items = items
+    def __init__(self, items: list[tuple[str, tuple[int, int, int, int]]], unsure: str = "") -> None:
+        self.items, self.unsure = items, unsure  # OCR is not sure about the text `unsure`
 
     def readtext(self, arr: np.ndarray) -> list:
         assert arr.ndim == 3 and arr.shape[2] == 3
-        return [([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], text, 0.99)
+        return [([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], text, 0.1 if text == self.unsure else 0.99)
                 for text, (x0, y0, x1, y1) in self.items]
 
 
@@ -172,6 +172,16 @@ def test_flagged_khmer_date_means_please_check(tmp_path: Path, monkeypatch: pyte
                                      scorer=lambda inputs: {n: 0.9 if n == "date" else 0.1 for n in inputs},
                                      db_path=tmp_path / "r.db")
     assert result.unsure == ["date"] and result.state == "CHECK" and not result.flagged
+
+
+def test_flagged_khmer_name_means_please_check(tmp_path: Path) -> None:
+    items = [("Paid by", (40, 160, 120, 182)), ("8821 n", (130, 160, 240, 182))]
+    items = [*[i for i in FULL if not (i[1][1] < 200 and i[1][3] > 150)], *items]
+    def run(unsure: str) -> pipeline.CheckResult:
+        return pipeline.verify_receipt(receipt_png(), reader=FakeReader(items, unsure), receipt_cutoff=0.70, db_path=tmp_path / f"{unsure}.db",
+                                       scorer=lambda inputs: {n: 0.9 if n == "name_top" else 0.1 for n in inputs})
+    assert run("8821 n").unsure == ["name_top"] and run("8821 n").state == "CHECK"  # the model saw few Khmer names
+    assert run("").unsure == [] and run("").state == "EDITED"
 
 
 def test_unknown_layout_means_please_check(tmp_path: Path) -> None:

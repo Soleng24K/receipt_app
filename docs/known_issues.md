@@ -13,8 +13,13 @@ Never write names, account numbers or IDs from a real receipt in this file. File
 | 7 | ACLEDA | The model marks a value of a real receipt, most often the name at the top or an amount. Result: **Edited** on 15 of 60 receipts | `IMG_6651`, `IMG_6653` to `IMG_6656`, `photo_7`, `8`, `13`, `32`, `33`, `45`, `54`, `63`, `64`, `69`; in set 2 `acleda_105`, `acleda_107` | See "The score moves" below. More real ACLEDA receipts in the next training |
 | 8 | ACLEDA | A date in Khmer cannot be read, and the model is not sure about it. Result: **Please check** | `acleda_002` | OCR that can read Khmer |
 | 11 | ACLEDA | The layouts of three receipts in set 2 were not known on the final test. Layouts were added since then, but set 2 is used and was not run again, so we do not know if these three are right now | `acleda_101`, `acleda_102`, `acleda_104` | Try new receipts of the same kind |
+| 14 | ABA | ABA itself printed `@BAKONG_TRN_HASH` in the place of the Bakong hash. Result: **Please check** | `IMG_6553`, `photo_69` | Nothing to fix in the app: the receipt has no hash, so a person must look at it |
+| 15 | ABA | The model is not sure about a name in Khmer. Result: **Please check** on 4 of 106 receipts | `IMG_6637`, `IMG_6538`, `IMG_6485`, `IMG_6549` | More Khmer names in the next training, and OCR that can read Khmer |
+| 16 | ABA | On a narrow screen ABA prints a long account in two lines, and the first line is taken for a value without a label. Result: **Please check** | `IMG_0963` | Join the two lines, as for "Purpose" (ACLEDA) |
+| 17 | ABA | The model did not learn the "APV", "Purchase #" and "Transaction #" of shop payments. The app scores them, but we do not know if it finds an edit there | all shop payments | Edit some by hand and check them. Add them to the next training |
 
-`IMG_...` and `photo_...` are real screenshots that are not in set 1 or set 2 (WING: 1,652 px wide). `acleda_1xx` are in set 2.
+`IMG_...` and `photo_...` are real screenshots that are not in set 1 or set 2 (WING: 1,652 px wide).
+The ABA ones come from random samples of the 411 receipts that we have. `acleda_1xx` are in set 2.
 
 ### The score moves (5 and 7)
 

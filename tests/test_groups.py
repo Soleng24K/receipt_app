@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
@@ -148,7 +150,7 @@ def test_top_group_holds_the_amount_and_the_lines_next_to_it() -> None:
 
 def test_every_label_has_a_field() -> None:
     labels = {label for layouts in config.ROW_LABELS.values() for rows in layouts for label in rows if label}
-    assert all(ocr._label_of(label) for label in labels)
+    assert all(ocr._label_of(label) or label in config.ROW_ONLY_LABELS for label in labels)
 
 
 KHQR = [("External Txn Ref", "a1b2c3d4"), ("Date", "15-Mar-2026 09.10 AM"), ("Receiver", "CHAN BOPHA"), ("Account No.", "010 111 222 (USD)"),
@@ -180,3 +182,66 @@ def test_acleda_paid_with_debit_amount() -> None:
     image, items = receipt(rows, title="Transaction QR from")
     groups = find_groups(image, items, "ACLEDA")
     assert statuses(groups) == [OK] * 7 and layout_problems(items, groups, "ACLEDA") == []
+
+
+@pytest.mark.parametrize("first, unsure", [("Trx. ID:", ""), ("(Qeawiauzm:", "(Qeawiauzm:")])  # in English, or in Khmer
+def test_aba_shop_payment(first: str, unsure: str) -> None:
+    rows = [(first, "61111111111"), ("APV:", "123456"), ("From account:", "001 111 222"), ("Original amount:", "8.50 USD"),
+            ("Purchase #:", "111122223333444"), ("Reference #:", "100FT31111111111"), ("Seller:", "SAMPLE SHOP"),
+            ("Transaction date:", "Mar 15, 2026 09:10 AM")]
+    image, items = receipt(rows, unsure=unsure)
+    groups = find_groups(image, items, "ABA")
+    assert statuses(groups) == [NOT_CHECKED if unsure else OK] + [OK] * 7 and layout_problems(items, groups, "ABA") == []
+    fields = ocr.find_fields(items)
+    assert (fields["apv"].text, fields["purchase"].text) == ("123456", "111122223333444")  # so the model scores both
+    assert new_values(groups, {})["purchase"].text == "111122223333444"
+    image, items = receipt([(label, value) if label != "APV:" else ("Vra:", value) for label, value in rows], unsure=unsure)
+    [wrong] = [g for g in find_groups(image, items, "ABA") if g.status == PROBLEM]
+    assert wrong.label == "Vra:" and wrong.expected == ("" if unsure else "APV")  # a changed label is still found
+
+
+def test_new_value_knows_how_sure_ocr_was() -> None:
+    image, items = receipt(list(ABA.items()), unsure="CHAN BOPHA")
+    items = [TextItem("61088", i.box, 0.4) if i.text == "003 333 444" else i for i in items]
+    assert new_values(find_groups(image, items, "ABA"), {})["to_account"].confidence == 0.4
+
+
+SHOP = [("Trx. ID:", "61111111111"), ("Bank:", "ABA Bank"), ("Original amount:", "8.50 USD"), ("Outlet:", "SAMPLE SHOP"), ("Payer:", "SOK DARA"),
+        ("Reference #:", "KHQR_1111222233334"), ("To account:", "SAMPLE SHOP (001 111 222)"), ("Transaction #:", "KHQR_5555666677778"),
+        ("Transaction date:", "Mar 15, 2026 09:10 AM"), ("Transaction hash #:", "a1b2c3d4")]
+
+
+@pytest.mark.parametrize("first, unsure", [("Trx. ID:", ""), ("(Qeawiauzm:", "(Qeawiauzm:")])
+def test_aba_payment_received_by_a_shop(first: str, unsure: str) -> None:
+    image, items = receipt([(first, "61111111111"), *SHOP[1:]], unsure=unsure)
+    groups = find_groups(image, items, "ABA")
+    assert statuses(groups) == [NOT_CHECKED if unsure else OK] + [OK] * 9 and layout_problems(items, groups, "ABA") == []
+    items = [replace(i, box=(i.box[0] + 300, i.box[1], 850, i.box[3])) if i.box[0] == 300 else i for i in items]  # at the right edge
+    fields = ocr.find_fields(items)
+    assert fields["trx_id"].text == "61111111111" and fields["id2"].text == "KHQR_1111222233334"
+    assert new_values(groups, fields)["trx_no"].text == "KHQR_5555666677778"  # the model scores it
+
+
+def test_label_on_two_lines() -> None:
+    """On a narrow screen ABA prints "Transaction hash" and "#:" under each other, and the value next to both."""
+    image, items = receipt([*SHOP[:-1], ("Transaction hash", ""), ("#:", "")], unsure="#:")
+    label, sign = items[-2:]
+    label, sign = (replace(i, box=(i.box[0], i.box[1] - up, i.box[2], i.box[3] - up)) for i, up in ((label, 0), (sign, 28)))
+    middle = (label.box[1] + sign.box[3]) // 2
+    items = [*items[:-2], label, sign, TextItem("a1b2c3d4", (300, middle - 9, 390, middle + 9), 0.9)]
+    groups = find_groups(image, items, "ABA")
+    assert statuses(groups) == [OK] * 10 and layout_problems(items, groups, "ABA") == []
+    assert new_values(groups, {})["hash"].text == "a1b2c3d4"
+
+
+def test_every_aba_layout_can_have_a_khmer_first_label() -> None:
+    layouts = config.ROW_LABELS["ABA"]
+    assert {rows[1:] for rows in layouts if rows[0] == "Trx. ID"} == {rows[1:] for rows in layouts if rows[0] == ""}
+    bill = ("Consumer ID", "External #", "From account", "Original amount", "Reference #", "Transaction date")
+    shop = tuple(label.rstrip(":") for label, _ in SHOP[1:] if label != "Transaction #:")  # not on every receipt
+    assert ("", *bill) in layouts and ("", *shop) in layouts
+
+
+def test_erased_first_row_of_an_aba_receipt() -> None:
+    image, items = receipt(SHOP[1:])  # a label in Khmer can hide nothing here: the whole row is not there
+    assert any('"Trx. ID"' in p for p in layout_problems(items, find_groups(image, items, "ABA"), "ABA"))
