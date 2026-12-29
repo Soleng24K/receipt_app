@@ -46,6 +46,7 @@ class Group:
     status: str = OK
     message: str = ""  # what to tell the user when the row is not right
     second_line: bool = False  # the value of the row above goes on here
+    confidence: float = 1.0    # how sure OCR was about the value
 
     @property
     def box(self) -> Box:
@@ -92,8 +93,14 @@ def _rows(items: list[TextItem], labels: list[str]) -> list[tuple[list[TextItem]
             if item.box[0] - label[-1].box[2] > 0.7 * first.height:
                 break
             label.append(item)
-        value = sorted((i for i in items if i not in label and ocr._same_line(first, i)
-                        and i.box[0] >= label[-1].box[2] - 2), key=lambda i: i.box[0])
+        end, line = label[-1].box[2], first
+        sign = next((i for i in column if i not in label and re.fullmatch(r"[#:;. ]+", i.text)
+                     and 0 <= i.cy - first.cy <= 1.5 * first.height), None)
+        if sign:  # a long label on two lines: "Transaction hash" and "#:". The value is next to both
+            label.append(sign)
+            line = replace(first, box=ocr._union([first.box, sign.box]))
+        value = sorted((i for i in items if i not in label and ocr._same_line(line, i) and i.box[0] >= end - 2),
+                       key=lambda i: i.box[0])
         rows.append((label, value))
         used.update(label + value)
     top, bottom = column[0].box[1], column[-1].box[3]
@@ -144,7 +151,7 @@ def find_groups(image: Image.Image, items: list[TextItem], layout: str | None) -
         score, name = max((ocr.alike(text(label), known), known) for known in labels) if label else (0, "")
         groups.append(Group(text(label), text(value), ocr._union([i.box for i in label]) if label else None,
                             ocr._union([i.box for i in value]) if value else None,
-                            known=name if score >= config.LABEL_ALIKE else ""))
+                            known=name if score >= config.LABEL_ALIKE else "", confidence=min((i.confidence for i in value), default=1.0)))
         sizes.append((_letter_height(pixels, label[0].box) if label else 0, min((i.confidence for i in label), default=0)))
     usual = statistics.median([size for size, _ in sizes if size] or [0])
     centres = [(g.label_box[1] + g.label_box[3]) / 2 for g in groups if g.known]
@@ -234,10 +241,11 @@ def new_values(groups: list[Group], fields: dict[str, Field]) -> dict[str, Field
     for group in groups:
         if not group.value_box or any(_inside(group.value_box, f.box) for f in fields.values()):
             continue
-        label = ocr._label_of(group.known or group.expected)
+        known = group.known or group.expected
+        label = (config.ROW_ONLY_LABELS[known], "") if known in config.ROW_ONLY_LABELS else ocr._label_of(known)
         possible = (*names.get(label[0], (label[0],)), "other") if label else ("other",)
         name = next((n for n in possible if n not in fields and n not in found), "other")
-        found.setdefault(name, Field(name, group.value, group.value_box))
+        found.setdefault(name, Field(name, group.value, group.value_box, group.confidence))
     return found
 
 

@@ -191,6 +191,8 @@ def alike(a: str, b: str) -> float:
 
 def _label_like(text: str) -> tuple[str, str] | None:
     """The field of a long label that OCR read with a wrong letter: "Transaction [D;" is "Transaction ID"."""
+    if "#" in text and any(alike(text, label) == 1 for label in config.ROW_ONLY_LABELS):
+        return None  # "Transaction #" is not the transaction ID
     size = len(re.sub(r"[^a-z]", "", text.lower()))
     near = [(alike(text, label), field) for field, labels in config.FIELD_LABELS.items() for label in labels
             if size >= 6 and abs(len(re.sub(r"[^a-z]", "", label)) - size) <= 2]
@@ -267,11 +269,17 @@ def _find_labels(items: list[TextItem]) -> tuple[list[tuple[TextItem, str, str]]
 
 
 def _words_right_of(label: TextItem, pool: list[TextItem]) -> list[TextItem]:
-    """The name or bank printed to the right of a label. It needs at least two letters."""
+    """The name or bank printed to the right of a label. It needs at least two letters, or it is a Khmer name (see below)."""
     right = sorted((i for i in pool if _same_line(label, i) and i.box[0] >= label.box[2] - 2),
                    key=lambda i: i.box[0])
     parts = _join_line(right[0], pool) if right else []
-    return parts if len(re.findall(r"[^\W\d_]", " ".join(p.text for p in parts))) >= 2 else []
+    letters = len(re.findall(r"[^\W\d_]", " ".join(p.text for p in parts)))
+    return parts if letters >= 2 or any(_like_digits(p) for p in parts) else []
+
+
+def _like_digits(item: TextItem) -> bool:
+    """Digits that OCR is not sure about: this is how it reads some names in Khmer."""
+    return _mostly_numeric(item.text) and item.confidence < config.DIGIT_NAME_READABLE
 
 
 def _value_near(label: TextItem, pool: list[TextItem]) -> list[TextItem]:
@@ -349,6 +357,7 @@ def _hero_amount(items: list[TextItem]) -> TextItem | None:
     bottom = max((i.box[3] for i in items), default=0)
     amounts = [i for i in numbers if (_MONEY.search(i.text) or _AMOUNT.fullmatch(i.text.strip()))
                and i.box[1] <= bottom / 2]  # not a logo at the bottom that was read as a number
+    amounts = [i for i in amounts if _MONEY.search(i.text) or not _like_digits(i)] or amounts  # not a Khmer name
     if not amounts:
         return None
     biggest = max(amounts, key=lambda i: i.height)
@@ -363,7 +372,7 @@ def _hero_amount(items: list[TextItem]) -> TextItem | None:
 def _name_next_to(hero: TextItem, pool: list[TextItem], above: bool) -> list[TextItem]:
     """The line just above (ACLEDA) or below (ABA payments) the big amount, starting at the same place."""
     lines = [i for i in pool if abs(i.box[0] - hero.box[0]) <= hero.height
-             and (above or not _mostly_numeric(i.text))  # a Khmer name can be read as numbers
+             and (above or not _mostly_numeric(i.text) or _like_digits(i))  # a Khmer name can be read as numbers
              and 0 < (hero.cy - i.cy if above else i.cy - hero.cy) <= 2 * hero.height]
     return _join_line(min(lines, key=lambda i: abs(i.cy - hero.cy)), pool) if lines else []
 
@@ -375,6 +384,12 @@ def _loose_id(pool: list[TextItem], items: list[TextItem]) -> TextItem | None:
     return min(ids, key=lambda i: i.box[1]) if ids else None
 
 
+def unreadable_name(field: Field) -> bool:
+    """Is this a name that OCR could not read, like a name in Khmer?"""
+    limit = config.DIGIT_NAME_READABLE if _mostly_numeric(field.text) else config.NAME_READABLE
+    return field.name in ("name_top", "sender", "receiver") and field.confidence < limit
+
+
 def find_circle(items: list[TextItem], fields: dict[str, Field]) -> str | None:
     """The letters in the circle to the left of the big amount (ABA), or None."""
     hero = fields.get("amount")
@@ -382,7 +397,7 @@ def find_circle(items: list[TextItem], fields: dict[str, Field]) -> str | None:
         return None
     x0, y0, _, y1 = hero.box
     near = [i for i in items if i.box[2] <= x0 and y0 - (y1 - y0) <= i.cy <= y1 + (y1 - y0)
-            and re.fullmatch(r"[A-Za-z]{2}", i.text.strip())]
+            and i.height >= config.CIRCLE_SIZE * (y1 - y0) and re.fullmatch(r"[A-Za-z]{2}", i.text.strip())]
     return near[0].text.strip().upper() if len(near) == 1 else None
 
 

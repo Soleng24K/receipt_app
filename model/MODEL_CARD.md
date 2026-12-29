@@ -138,6 +138,17 @@ ROC-AUC of v5 on the pictures as they are: 0.978 per value, 0.998 per receipt (v
 
   We looked at these receipts when we made the fixes, so the numbers are optimistic. All that is left comes from the
   model. The first set gives the same result as before for all 60 pictures. Set 2 was not run again.
+- **ABA was checked on more real receipts on 29 Dec 2026**: 106 random ones from the 411 that we have, not in set 1 or
+  set 2. The app did not know some layouts and had problems with Khmer names. After the fixes:
+
+  | 106 real ABA receipts | Edited | Please check | Genuine |
+  |---|---|---|---|
+  | before | 5 | 45 | 56 |
+  | **now** | **0** | **7** | **99** |
+
+  This is optimistic, because we fixed the problems we saw on them. On the 68 receipts that were new when we first
+  tried the fixes, 56 were Genuine and 12 Please check. The first set and the 60 ACLEDA receipts give the same result as
+  before. We have few edited ABA receipts of the new layouts, so we do not know how well the app finds edits there.
 - **3 of the 20 receipts were also in the training data** (`acleda_101`, `acleda_102`, `wing_105`).
   Without them v5 gets 31 of 31 and 0 of 15 as they are, 28 of 31 and 2 of 15 in the app before,
   31 of 31 and 6 of 15 (and 1 Please check) in the app of 28 Dec, 29 of 31 and 0 of 15 as JPEG, and 24 of 31 and 1 of 15 at 900 px.

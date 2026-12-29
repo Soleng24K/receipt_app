@@ -58,7 +58,7 @@ class CheckResult:
     duplicate: db.Duplicate | None
     rules: list[text_rules.Rule] = dc_field(default_factory=list)
     missing: list[str] = dc_field(default_factory=list)  # values that every receipt of this bank has
-    unsure: list[str] = dc_field(default_factory=list)   # flagged, but it is a Khmer date or a small picture
+    unsure: list[str] = dc_field(default_factory=list)   # flagged, but it is a Khmer date or name, or a small picture
     small: bool = False                                  # less wide than config.MIN_WIDTH
     rows: list[groups.Group] = dc_field(default_factory=list)  # the groups: a label and its value
     layout_problems: list[str] = dc_field(default_factory=list)  # a missing row or a changed title
@@ -158,11 +158,12 @@ def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: 
     n = len(inputs)
     step(f"Scoring {n} field{'s' if n != 1 else ''} with the model")
     scores = scorer(inputs)
-    # The model is often wrong on small pictures, and the app cannot read a Khmer date. So a flagged value is
-    # "please check" there and not "edited".
+    # The model is often wrong on small pictures, and it saw few dates and names in Khmer, which the app cannot
+    # read. So a flagged value is "please check" there and not "edited".
     small = image.width < config.MIN_WIDTH
+    khmer = [name for name, f in fields.items() if ocr.unreadable_name(f)]
     unsure = [name for name, score in scores.items()
-              if score >= receipt_cutoff and (small or fields[name].text == ocr.KHMER_DATE_TEXT)]
+              if score >= receipt_cutoff and (small or name in khmer or fields[name].text == ocr.KHMER_DATE_TEXT)]
     sure = {name: score for name, score in scores.items() if name not in unsure}
     result = detector.decide(sure, receipt_cutoff) if sure else detector.GENUINE
     if any(g.status == groups.EDITED for g in rows) and not small:
@@ -170,7 +171,7 @@ def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: 
 
     step("Comparing the text")
     rules = text_rules.check_text(layout, {name: f.text for name, f in fields.items()}, ocr.find_circle(items, fields),
-                                  [name for name, f in fields.items() if f.confidence < config.NAME_READABLE])
+                                  khmer)
     missing = [name for name in config.MUST_FIND.get(layout or "", ())
                if name not in fields and not (name == "amount2" and "debit" in fields)]
 

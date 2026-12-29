@@ -12,7 +12,8 @@ import numpy as np
 import pytest
 from PIL import Image, ImageDraw, ImageFont
 
-from core.ocr import KHMER_DATE_TEXT, TextItem, detect_layout, find_circle, find_fields, read_text
+from core.ocr import (KHMER_DATE_TEXT, Field, TextItem, detect_layout, find_circle, find_fields, read_text,
+                      unreadable_name)
 
 SAMPLES = Path(__file__).parent / "ocr_samples"
 
@@ -303,3 +304,25 @@ def test_a_field_knows_how_sure_ocr_was() -> None:
     fields = find_fields([item("Receiver", 40, 100, 180, 122), TextItem("SOK", (320, 100, 380, 122), 0.9),
                           TextItem("8 n", (390, 100, 430, 122), 0.1)])
     assert fields["receiver"].confidence == 0.1
+
+
+def test_khmer_names_on_aba_are_found_but_not_read() -> None:
+    """OCR reads a Khmer name as digits, and it is not sure about it."""
+    rows = [i for i in ABA_RECEIVED if i.box[1] > 240 or i.text in ("SD", "5.00 USD")]
+    khmer = [TextItem("610", (242, 184, 290, 232), 0.15), TextItem("882n1", (292, 164, 455, 256), 0.1)]
+    name = find_fields(rows + khmer)["name_top"]
+    assert name.box == (242, 164, 455, 256) and unreadable_name(name)
+    tall = [TextItem("88216 nb", (242, 164, 490, 262), 0.26)]  # higher than the big amount, but it is not an amount
+    fields = find_fields(rows + tall)
+    assert fields["amount"].text == "5.00 USD" and fields["name_top"].text == "88216 nb"
+    sure = [TextItem("20,000", (242, 184, 455, 232), 0.95)]  # a real number under the amount is not a name
+    assert "name_top" not in find_fields(rows + sure)
+    assert not unreadable_name(find_fields(ABA_RECEIVED)["name_top"])
+    for text, confidence, khmer_name in (("SOK DARA", 0.26, False), ("HIU 8nQ", 0.12, True), ("61088", 0.4, True), ("61088", 0.95, False)):
+        assert unreadable_name(Field("receiver", text, (0, 0, 9, 9), confidence)) is khmer_name, text
+    assert not unreadable_name(Field("trx_id", "61088", (0, 0, 9, 9), 0.1))  # only names
+
+
+def test_text_of_a_shop_logo_is_not_the_circle() -> None:
+    logo = [item("GE", 130, 125, 158, 150) if i.text == "SD" else i for i in ABA_RECEIVED]
+    assert find_circle(logo, find_fields(logo)) is None
