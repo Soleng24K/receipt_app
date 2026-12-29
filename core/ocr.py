@@ -134,12 +134,14 @@ def _clean(text: str) -> str:
 
 
 def detect_layout(items: list[TextItem]) -> str | None:
-    """The layout whose keywords appear most often, or None if none appear."""
+    """The layout whose keywords appear most often, or None if none appear. Without any label, the name of a bank
+    is not enough: other banks print it too (config.BANK_NAMES)."""
     text = " ".join(_clean(i.text) for i in items)
-    counts = {}
+    labels = [found[0] for i in items if (found := _label_of(i.text))]
+    counts, no_label = {}, not set(labels) - {"bank"}  # "BANK" is also a word in the ABA logo
     for layout, words in config.LAYOUT_KEYWORDS.items():
-        counts[layout] = sum(
-            1 for w in words if re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", text))
+        found = {w for w in words if re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", text)}
+        counts[layout] = 0 if no_label and found <= set(config.BANK_NAMES) else len(found)
     best = max(counts, key=counts.get)
     return best if counts[best] > 0 else None
 
@@ -429,6 +431,11 @@ def find_fields(items: list[TextItem]) -> dict[str, Field]:
 
     person = ""  # the last "Receiver" or "Paid From" above the row
     for label_item, name, rest in sorted(labels, key=lambda lb: (lb[0].box[1], lb[0].box[0])):
+        if layout == "ACLEDA" and name in ("from_account", "to_account"):
+            # A payment with KHQR has the name in these rows. The number is below it, next to "Account No."
+            value = " ".join(p.text for p in _words_right_of(label_item, pool))
+            if value and len(_DIGIT.findall(value)) < 5:
+                name = "sender" if name == "from_account" else "receiver"
         if name in ("sender", "receiver"):
             person = name
         if name == "amount" and "amount" in fields:

@@ -19,6 +19,9 @@ Never write names, account numbers or IDs from a real receipt in this file. File
 | 16 | ABA | On a narrow screen ABA prints a long account in two lines, and the first line is taken for a value without a label. Result: **Please check** | `IMG_0963` | Join the two lines, as for "Purpose" (ACLEDA) |
 | 17 | ABA | The model did not learn the "APV", "Purchase #" and "Transaction #" of shop payments. The app scores them, but we do not know if it finds an edit there | all shop payments | Edit some by hand and check them. Add them to the next training |
 
+| 19 | ACLEDA | The model marks the "Reference No." of a real payment with KHQR (0.597), but not on every cut. Result: **Please check** | `AC_Real_Reciept` | See "The score moves" below. More real receipts of this layout in the next training |
+| 20 | ACLEDA | A screen about a reward of the bank is not a payment, and the app does not know it. Result: **Please check**, and that is right | a picture from Facebook | Nothing to fix: it does not show that a customer paid |
+
 `IMG_...` and `photo_...` are real screenshots that are not in set 1 or set 2 (WING: 1,652 px wide).
 The ABA ones come from random samples of the 411 receipts that we have. `acleda_1xx` are in set 2.
 
@@ -39,6 +42,14 @@ more real ACLEDA receipts must fix it.
 |---|---|---|---|
 | 9 | WING | An edited account number scores only 0.25. Result: **Genuine** | `wing_004_edit_account` |
 | 10 | WING | Most edits are missed when the picture was made smaller (1 of 10 caught at 900 px wide) | final test, see `model/MODEL_CARD.md` |
+
+| 21 | ACLEDA, WING | The model does not see an edited date on two new pictures. The text rule finds it, because the ID has the day in it. Result: **Please check**. ABA has no day in its IDs, so there only the model can find it | `AC_Fake_Reciept_date` (0.16), `wing_edit_date and time` (0.34) |
+
+## Other
+
+| # | Bank | What happens |
+|---|---|---|
+| 22 | WING | We have no WING receipt in riel, so we do not know how WING prints it. The app then shows the amount without a sign |
 
 ## Add a new one
 
