@@ -149,6 +149,18 @@ def test_padding_scales_with_width_and_is_not_rounded() -> None:
     assert preprocess.field_padding(1000) == pytest.approx(25 / 3)
 
 
+def test_second_look_cuts_with_other_margins_that_the_model_knows() -> None:
+    assert len(set(config.SECOND_LOOK)) == 4 and (1, 1, 1, 1) not in config.SECOND_LOOK
+    assert all(0.5 <= m <= 1.7 for margins in config.SECOND_LOOK for m in margins)  # the range in the training code
+    img, boxes = text_receipt(1200, 900)
+    x0, y0, x1, y1 = preprocess.ink_box(img, boxes[0])  # the normal padding is 10 px here
+    assert preprocess.crop_box(img, boxes[0]) == (x0 - 10, y0 - 10, x1 + 10, y1 + 10)
+    assert preprocess.crop_box(img, boxes[0], (0.6, 1.6, 1.0, 0.5)) == (x0 - 6, y0 - 16, x1 + 10, y1 + 5)
+    normal = preprocess.prepare_fields(img, {"amount": boxes[0]})["amount"]
+    assert np.array_equal(normal, preprocess.prepare_fields(img, {"amount": boxes[0]}, (1, 1, 1, 1))["amount"])
+    assert not np.array_equal(normal, preprocess.prepare_fields(img, {"amount": boxes[0]}, config.SECOND_LOOK[0])["amount"])
+
+
 def test_padded_box_stays_inside_image() -> None:
     assert preprocess.padded_box((2, 3, 1195, 790), (1200, 800)) == (0, 0, 1200, 800)
     assert preprocess.padded_box((100, 100, 200, 120), (1200, 800)) == (90, 90, 210, 130)

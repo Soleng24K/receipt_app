@@ -16,7 +16,7 @@ def test_every_picture_is_checked_and_no_receipt_text_is_kept(tmp_path: Path, ap
     for name in ("aba_001_real.png", "aba_001_edit_amount.png"):
         (tmp_path / "ABA" / name).write_bytes(receipt_png())
     (tmp_path / "notes.txt").write_text("not a picture")
-    scores = iter([0.9, 0.1])  # sorted by name: the edited picture comes first
+    scores = iter([*[0.9] * 5, 0.1])  # the edited picture comes first. The marked values are cut 4 more times
 
     def scorer(inputs: dict[str, np.ndarray]) -> dict[str, float]:
         return dict.fromkeys(inputs, next(scores))

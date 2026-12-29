@@ -71,8 +71,13 @@ def verdict_html(result: pipeline.CheckResult) -> str:
                            "the original screenshot, sent as a file.")
             if result.unsure:
                 reasons.append(f"The model marks the {names(result.unsure)}, but on a small picture it is often wrong.")
-        elif result.unsure:
-            reasons.append(f"The {names(result.unsure)} is in Khmer, so the app cannot read it, and it looks unusual.")
+        else:
+            khmer = [name for name in result.unsure if name not in result.moving]
+            if khmer:
+                reasons.append(f"The {names(khmer)} is in Khmer, so the app cannot read it, and it looks unusual.")
+            if result.moving:
+                reasons.append(f"The model marks the {names(result.moving)}, but not every time when it looks again. "
+                               "This happens on real receipts too, so compare it with your bank app.")
         if not result.layout:
             reasons.append("The app does not know this layout. The model only learned ABA, ACLEDA and WING receipts.")
         reasons += [ui.esc(g.message) for g in result.wrong_rows]

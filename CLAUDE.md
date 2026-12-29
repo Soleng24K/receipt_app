@@ -48,7 +48,7 @@ If the app prepares images differently, the model gives wrong answers **without 
 | Input | RGB (3) then ELA (3), each normalised with ImageNet mean/std. The v5 model reads the **RGB channels only** |
 | Model | one torchvision EfficientNet-B0, 3 channels, Dropout + Linear(1) head: `model/rgb.pt` (`runs_v5/rgb_aug/best.pt`) |
 | Field score | sigmoid(model(RGB crop)) |
-| Receipt result | EDITED if the highest field score ≥ `config.RECEIPT_CUTOFF` (**0.36**); see "Three results" |
+| Receipt result | EDITED if a field score ≥ `config.RECEIPT_CUTOFF` (**0.36**) on the normal cut **and** on the four cuts of the second look; see "Three results" |
 
 `crop_box()` and `fit()` in `core/preprocess.py` do the same as the v5 training code. `ink_box()` is
 from v4: it turns loose OCR boxes into the tight boxes v5 was trained on. `tests/test_preprocess.py`
@@ -62,12 +62,17 @@ Every value the app reads is scored (`config.SCORED_FIELDS`): the value of every
 name at the top. The model learned all of them. It did **not** learn labels: it calls every label edited, so
 never give it a label. One value is not scored: the fee when it only says "Free" (`config.NOT_SCORED_TEXT`).
 
+**The second look** (`_moving()` in `core/pipeline.py`): a marked value is cut again with the four margins of
+`config.SECOND_LOOK`, which are inside the range of the training (0.5 to 1.7 times the padding). If one of these
+scores is below the cut-off, the value is "not sure" and the result is Please check. Never make it Genuine: some
+real edits fail the second look too. The score on the page is always the one of the normal cut.
+
 ## Three results
 
 | Result | When |
 |---|---|
-| **Edited** (red) | the model flags at least one value, or a label was changed |
-| **Please check** (orange) | no value is flagged, but a row, the layout or a text rule has a problem, a value of `config.MUST_FIND` was not found, a Khmer date or name is flagged, or the layout is not known. Also every picture less than `config.MIN_WIDTH` (700 px) wide |
+| **Edited** (red) | the model flags at least one value on every cut, or a label was changed |
+| **Please check** (orange) | no value is flagged, but a row, the layout or a text rule has a problem, a value of `config.MUST_FIND` was not found, a value is flagged on some cuts only, a Khmer date or name is flagged, or the layout is not known. Also every picture less than `config.MIN_WIDTH` (700 px) wide |
 | **Genuine** (green) | nothing is flagged, every value of `config.MUST_FIND` was found, and no text rule has a problem |
 
 Never show the green result when a value was not found: nobody looked at it, so an edit can hide there.

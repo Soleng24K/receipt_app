@@ -24,6 +24,10 @@ DEMO_DIR = DATA_DIR / "demo"
 # train.py (v5) chose it on receipts the model never trained on (9 real, 12 edited by hand), and it
 # is the "cutoff" in runs_v5/rgb_aug/metrics.json. Change the model and the cut-off together.
 RECEIPT_CUTOFF = 0.36
+# The second look: a value at or above the cut-off is cut again with these margins (left, top, right, bottom, as
+# parts of the normal padding). Only when the model marks it on every cut is it "edited", else "please check".
+# The training code used margins of 0.5 to 1.7, so the model knows all of these cuts.
+SECOND_LOOK = ((0.6, 0.6, 0.6, 0.6), (1.6, 1.6, 1.6, 1.6), (0.6, 1.6, 1.6, 0.6), (1.6, 0.6, 0.6, 1.6))
 
 # --- Preprocessing (must match cut() and fit() in make_data.py, the v5 training code) ----------
 ELA_QUALITY = 90          # re-save as JPEG at this quality
