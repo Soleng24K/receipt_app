@@ -165,6 +165,16 @@ ROC-AUC of v5 on the pictures as they are: 0.978 per value, 0.998 per receipt (v
   The edited values were made by the code of the training (`make_data.py`), so the model knows this kind of edit and the
   numbers are optimistic. They show what the second look changes, not how good the model is. The 60 pictures of the
   first set, with the edits made by hand, give the same result as before. Set 2 was not run again.
+- **10 new pictures of 29 Dec 2026** (4 real, 6 edited by hand by the team, not seen before), in the app with the second look:
+
+  | | Edited | Please check | Genuine |
+  |---|---|---|---|
+  | 6 edited (2 of each bank) | 3 | 3 | 0 |
+  | 4 real (2 ABA, 1 ACLEDA, 1 WING) | 0 | 1 | 3 |
+
+  No edit is missed, but the model did not see the two edited dates: a text rule found them. The real ACLEDA receipt had
+  a layout that the app did not know. After it was added the result is the same, because the model also marks its
+  "Reference No." on some cuts. 10 pictures are few, so this does not show how good the app is.
 - **3 of the 20 receipts were also in the training data** (`acleda_101`, `acleda_102`, `wing_105`).
   Without them v5 gets 31 of 31 and 0 of 15 as they are, 28 of 31 and 2 of 15 in the app before,
   31 of 31 and 6 of 15 (and 1 Please check) in the app of 28 Dec, 29 of 31 and 0 of 15 as JPEG, and 24 of 31 and 1 of 15 at 900 px.

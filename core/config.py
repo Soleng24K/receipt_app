@@ -120,7 +120,7 @@ FIELD_LABELS: dict[str, tuple[str, ...]] = {
     "merchant_id": ("merchant id", "consumer id"),
     "sender": ("sender", "paid from", "payer"),
     "receiver": ("receiver", "recipient name", "merchant name", "seller"),
-    "bank": ("bank", "from bank", "merchant bank", "recipient bank"),
+    "bank": ("bank", "from bank", "merchant bank", "recipient bank", "beneficiary bank"),
     "name_top": ("transfer to", "received from", "paid by"),
     "external_id": ("external #",),
     "fee": ("fee",),
@@ -163,6 +163,8 @@ ROW_LABELS: dict[str, tuple[tuple[str, ...], ...]] = {
         ("Receiver", "Account No.", "Amount", "Paid From", "Account No.", "Exchange Rate", "Reference No.", "Date"),
         ("Receiver", "Account No.", "Amount", "Paid From", "Account No.", "Reference No.", "Date"),
         ("Paid From", "Account No.", "Debit Amount", "Receiver", "Amount", "Reference No.", "Date"),
+        ("External Txn Ref", "Date", "From Account", "Account No.", "Debit Amount", "To Account", "Beneficiary Bank",
+         "Reference No."),  # paid with KHQR
     ),
     "WING": (
         ("Date and Time", "From Account", "Merchant Name", "Merchant ID", "Merchant Bank", "Payment Amount", "Fee",
@@ -178,7 +180,7 @@ ROW_LABELS: dict[str, tuple[tuple[str, ...], ...]] = {
 ROW_ONLY_LABELS: dict[str, str] = {"Transaction #": "trx_no"}
 # The title at the top. It is always there (ABA has one only for transfers, so it is not in this list).
 TITLES: dict[str, tuple[str, ...]] = {
-    "ACLEDA": ("Transaction KHQR from", "Transaction QR from"),
+    "ACLEDA": ("Transaction KHQR from", "Transaction QR from", "Transaction KHQR to"),
     "WING": ("Transaction Details",),
 }
 TWO_LINE_LABELS = ("Purpose",)  # a long value of these goes on on a second line, close under the first one
@@ -218,6 +220,9 @@ LAYOUT_KEYWORDS: dict[str, tuple[str, ...]] = {
     "WING": ("wing", "wing bank", "transaction details", "transaction hash", "merchant id",
              "merchant name", "merchant bank", "payment amount"),
 }
+# These names are also on receipts and screens of other banks. So they only show the layout when OCR read a label
+# too. "ACLEDA" is not here: OCR cannot read its labels in Khmer, so the name can be all there is.
+BANK_NAMES = ("aba", "aba bank", "wing", "wing bank")
 
 OCR_LANGUAGES = ("en",)
 

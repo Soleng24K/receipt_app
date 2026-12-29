@@ -6,6 +6,7 @@ from datetime import date
 
 import pytest
 
+from core import text_rules
 from core.ocr import KHMER_DATE_TEXT
 from core.text_rules import (check_text, day_in_id, fits_label, minutes_in_id, problems, read_amount, read_day,
                              read_minutes, same_amount, same_name)
@@ -130,3 +131,33 @@ def test_reading() -> None:
     assert day_in_id("ACLEDA", "20990101091011123") is None  # a day that is not here yet
     last = date.today().replace(month=1, day=2)
     assert day_in_id("ACLEDA", f"{last.year % 10}0021234567") == last  # the ID has only one digit of the year
+
+
+def test_money_gets_the_right_sign() -> None:
+    """OCR does not know the riel sign and reads it as "$", and it often reads "$" as "S". All shapes are from real receipts."""
+    def clean(layout: str | None, **texts: str) -> dict[str, str]:
+        return text_rules.clean_money(layout, texts)
+
+    assert clean("ACLEDA", amount="20,000 $", amount2="+20,000 KHR") == {"amount": "20,000 \u17db", "amount2": "+20,000 KHR"}
+    assert clean("ACLEDA", amount="444,000 i", amount2="444,000 iJau") == {"amount": "444,000 \u17db", "amount2": "444,000 \u17db"}
+    assert clean("ACLEDA", amount="900 $", debit="-900 !ja") == {"amount": "900 \u17db", "debit": "-900 \u17db"}
+    assert clean("ACLEDA", amount="30 $", amount2="30.00 #q48") == {"amount": "30 $", "amount2": "30.00 $"}  # whole dollars
+    assert clean("ACLEDA", amount="1,000 $", amount2="+1,000.00 USD")["amount"] == "1,000 $"
+    assert clean("ACLEDA", amount="24.95 $", debit="-101,000 KHR") == {"amount": "24.95 $", "debit": "-101,000 KHR"}
+    assert clean("WING", amount="S8.50", amount2="- S8.50", fee="Free") == {"amount": "$8.50", "amount2": "- $8.50", "fee": "Free"}
+    assert clean("WING", amount="$8.50", total="S1,250.00") == {"amount": "$8.50", "total": "$1,250.00"}
+    aba = {"amount": "-25.00 USD", "amount2": "17,500.00 KHR"}
+    assert clean("ABA", **aba) == aba  # ABA prints the word
+
+
+def test_money_without_a_sure_sign_has_no_sign() -> None:
+    def amount(layout: str | None, **texts: str) -> str:
+        return text_rules.clean_money(layout, texts)["amount"]
+
+    assert amount(None, amount="500,000$") == "500,000"                          # a layout that the app does not know
+    assert amount("ACLEDA", amount="1,000 $") == "1,000"                         # no row to compare with
+    assert amount("ACLEDA", amount="1,000 $", amount2="+2,000 KHR") == "1,000"   # another number
+    assert amount("ACLEDA", amount="8.50 $", amount2="850 #q48") == "8.50 $"     # OCR lost the point in the row
+    assert text_rules.clean_money("ACLEDA", {"amount": "8.50 $", "amount2": "850 #q48"})["amount2"] == "850"
+    assert amount(None, amount="S8.50") == "$8.50" and amount(None, amount="not a number") == "not a number"
+    assert [text_rules.has_currency(t) for t in ("500,000", "500,000 \u17db", "8.50 $", "-25.00 USD")] == [False, True, True, True]

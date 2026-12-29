@@ -2,6 +2,7 @@
 
 - check_text(layout, texts) -> one Rule for each check: ok, problem or not checked
 - problems(rules) -> only the ones with a problem
+- clean_money(layout, texts) -> the amounts with the right currency sign, for the page and the History
 
 The model looks at the pixels of one value. These rules look at the text of the whole receipt, so they
 also work when the picture is too small to see the marks of an edit:
@@ -213,6 +214,56 @@ def check_text(layout: str | None, texts: dict[str, str], circle: str | None = N
 def _currency(text: str | None) -> str:
     m = re.search(r"USD|KHR", str(text or "").upper())
     return m[0] if m else ""
+
+
+# The number in an amount, with what OCR read before and after it: "- S8.50", "20,000 $", "24.50 #Q48".
+_MONEY = re.compile(r"(?P<minus>[-+]?\s*)(?P<front>S|\$)?\s*(?P<number>\d[\d,]*(?:\.\d+)?)(?P<back>\s*\D.{0,5})?", re.I)
+_MONEY_FIELDS = ("amount", "amount2", "debit", "fee", "total")
+SIGNS = {"USD": "$", "KHR": "\u17db"}
+
+
+def has_currency(text: str) -> bool:
+    """Does the amount say which currency it is?"""
+    return bool(_currency(text)) or any(sign in text for sign in SIGNS.values())
+
+
+def clean_money(layout: str | None, texts: dict[str, str]) -> dict[str, str]:
+    """The texts of the fields, with the right currency sign in the amounts.
+
+    OCR does not know the riel sign and reads it as "$", "f" or "i", and it often reads "$" as "S". So the sign
+    comes from the number: an amount with two decimals is in dollars, and a row of an ACLEDA receipt without
+    decimals is in riel. The big amount of ACLEDA can be "30 $", so it takes the currency of the row with the same
+    number. When nothing shows the currency, the text has no sign: a wrong sign is worse.
+    """
+    if layout == "ABA":  # it prints USD or KHR
+        return texts
+    top = texts.get("amount")
+
+    def row_currency(name: str) -> str:
+        text = texts.get(name, "")
+        if _currency(text) or not (m := _MONEY.fullmatch(text.strip())):
+            return _currency(text)
+        if re.fullmatch(r"[\d,]+\.\d{2}", m["number"]):
+            known = layout or m["front"] or (m["back"] or "").strip() == "$"
+            return "USD" if known else ""
+        riel = layout == "ACLEDA" and name in ("amount2", "debit") and re.fullmatch(r"\d{1,3}(,\d{3})*", m["number"])
+        return "KHR" if riel and same_amount(top, text) else ""
+
+    def clean(name: str) -> str:
+        text = texts[name].strip()
+        m = _MONEY.fullmatch(text)
+        if name not in _MONEY_FIELDS or _currency(text) or not m:
+            return texts[name]
+        currency = row_currency(name)
+        if not currency and name == "amount":
+            currency = next((row_currency(row) for row in ("amount2", "debit") if same_amount(top, texts.get(row))), "")
+        if not currency:
+            return m["minus"] + m["number"]
+        if m["front"]:
+            return m["minus"] + SIGNS[currency] + m["number"]
+        return f"{m['minus']}{m['number']} {SIGNS[currency]}"
+
+    return {name: clean(name) for name in texts}
 
 
 def problems(rules: list[Rule]) -> list[Rule]:

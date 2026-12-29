@@ -296,3 +296,11 @@ def test_demo_receipts_lists_images_only(tmp_path: Path) -> None:
     (tmp_path / "README.md").write_text("x")
     assert [p.name for p in pipeline.demo_receipts(tmp_path)] == ["a.JPG", "b.png"]
     assert pipeline.demo_receipts(tmp_path / "missing") == []
+
+
+def test_the_saved_amount_has_the_right_sign(tmp_path: Path) -> None:
+    items = [("S8.50" if text == "$8.50" else "- S8.50" if text == "- $8.50" else text, box) for text, box in WING]
+    result = check(items, tmp_path / "r.db")
+    assert result.field("amount").text == "$8.50" and result.field("amount2").text == "- $8.50"
+    [saved] = db.list_checks(path=tmp_path / "r.db")
+    assert saved.amount == "$8.50"

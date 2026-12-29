@@ -195,14 +195,15 @@ def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: 
     missing = [name for name in config.MUST_FIND.get(layout or "", ())
                if name not in fields and not (name == "amount2" and "debit" in fields)]
 
+    texts = text_rules.clean_money(layout, {name: f.text for name, f in fields.items()})  # only to show and save
+
     def text(name: str) -> str | None:
-        found = fields.get(name)
-        return found.text if found else None
+        return texts.get(name)
 
     checked = CheckResult(
         check_id=0,
         layout=layout,
-        fields=[FieldResult(name, config.FIELDS[name], f.text, f.box, scores.get(name))
+        fields=[FieldResult(name, config.FIELDS[name], texts[name], f.box, scores.get(name))
                 for name, f in fields.items()],
         result=result,
         max_score=max(scores.values()),
