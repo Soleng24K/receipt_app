@@ -160,6 +160,17 @@ def test_detect_layout() -> None:
     assert detect_layout([item("Following", 0, 0, 80, 20)]) is None
 
 
+def test_the_name_of_another_bank_is_not_a_layout() -> None:
+    """An ACLEDA screen in Khmer, with a list of payments and their ABA logos behind it. OCR cannot read the Khmer."""
+    logos = [item("ABA", 40, 294, 86, 318), item("BANK", 40, 318, 86, 330), item("ABA", 40, 412, 86, 436)]
+    screen = [*logos, item("500,000$", 185, 582, 319, 619), item("63600000000", 238, 988, 386, 1014)]
+    assert detect_layout(screen) is None
+    assert detect_layout([*screen, item("ABA Bank", 238, 940, 386, 960)]) is None
+    assert detect_layout([*screen, item("ABA Bank", 238, 940, 386, 960), item("ACLEDA Bank", 40, 1100, 200, 1120)]) == "ACLEDA"
+    assert detect_layout([item("Wing Bank", 0, 0, 100, 20)]) is None  # also printed as the bank of the other person
+    assert detect_layout([*logos, item("Trx. ID:", 40, 500, 120, 520)]) == "ABA"  # one label is enough
+
+
 # An ABA receipt with "Received from". Made-up names and numbers.
 ABA_RECEIVED = [
     item("SD", 88, 110, 160, 160),
@@ -326,3 +337,31 @@ def test_khmer_names_on_aba_are_found_but_not_read() -> None:
 def test_text_of_a_shop_logo_is_not_the_circle() -> None:
     logo = [item("GE", 130, 125, 158, 150) if i.text == "SD" else i for i in ABA_RECEIVED]
     assert find_circle(logo, find_fields(logo)) is None
+
+
+# ACLEDA, paid with KHQR, in English. Made-up names and numbers.
+ACLEDA_PAID_KHQR = [
+    item("Transaction KHQR to", 336, 131, 770, 185), item("ABA", 128, 222, 252, 274), item("SOK DARA", 340, 226, 835, 274),
+    item("B A N K", 126, 278, 252, 304), item("0.50 $", 338, 322, 525, 390),
+    *[part for n, (label, value) in enumerate([
+        ("External Txn Ref", "1a2b3c4d"), ("Date", "Dec 29, 2026 04:25 PM"), ("From Account", "CHAN BOPHA"),
+        ("Account No.", "011 222 333 (USD)"), ("Debit Amount", "-0.50 USD"), ("To Account", "SOK DARA"),
+        ("Beneficiary Bank", "ABA Bank"), ("Reference No.", "63631112223")])
+      for part in (item(label, 101, 519 + 95 * n, 340, 559 + 95 * n), item(value, 497, 519 + 95 * n, 890, 559 + 95 * n))],
+    item("Call center", 98, 1374, 326, 1426), item("(24/7)", 353, 1373, 488, 1430), item("ACLEDA BANK", 825, 1487, 933, 1503),
+]
+
+
+def test_acleda_paid_with_khqr_has_names_next_to_from_and_to_account() -> None:
+    assert detect_layout(ACLEDA_PAID_KHQR) == "ACLEDA"
+    fields = {name: f.text for name, f in find_fields(ACLEDA_PAID_KHQR).items()}
+    assert fields == {
+        "amount": "0.50 $", "debit": "-0.50 USD", "name_top": "SOK DARA", "trx_id": "1a2b3c4d", "id2": "63631112223",
+        "date": "Dec 29, 2026 04:25 PM", "sender": "CHAN BOPHA", "from_account": "011 222 333 (USD)", "receiver": "SOK DARA",
+        "bank": "ABA Bank"}
+
+
+def test_from_account_with_a_number_is_still_an_account() -> None:
+    items = [item("From Account", 101, 719, 340, 759), item("011 222 333 (USD)", 497, 719, 890, 759),
+             item("Beneficiary", 101, 819, 300, 859)]
+    assert detect_layout(items) == "ACLEDA" and find_fields(items)["from_account"].text == "011 222 333 (USD)"

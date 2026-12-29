@@ -184,6 +184,17 @@ def test_acleda_paid_with_debit_amount() -> None:
     assert statuses(groups) == [OK] * 7 and layout_problems(items, groups, "ACLEDA") == []
 
 
+def test_acleda_paid_with_khqr() -> None:
+    rows = [("External Txn Ref", "1a2b3c4d"), ("Date", "Dec 29, 2026 04:25 PM"), ("From Account", "CHAN BOPHA"),
+            ("Account No.", "011 222 333 (USD)"), ("Debit Amount", "-0.50 USD"), ("To Account", "SOK DARA"),
+            ("Beneficiary Bank", "ABA Bank"), ("Reference No.", "63631112223")]
+    image, items = receipt(rows, title="Transaction KHQR to")
+    groups = find_groups(image, items, "ACLEDA")
+    assert statuses(groups) == [OK] * 8 and layout_problems(items, groups, "ACLEDA") == []
+    image, items = receipt([row for row in rows if row[0] != "To Account"], title="Transaction KHQR to")
+    assert '"To Account"' in layout_problems(items, find_groups(image, items, "ACLEDA"), "ACLEDA")[0]  # a missing row is still seen
+
+
 @pytest.mark.parametrize("first, unsure", [("Trx. ID:", ""), ("(Qeawiauzm:", "(Qeawiauzm:")])  # in English, or in Khmer
 def test_aba_shop_payment(first: str, unsure: str) -> None:
     rows = [(first, "61111111111"), ("APV:", "123456"), ("From account:", "001 111 222"), ("Original amount:", "8.50 USD"),

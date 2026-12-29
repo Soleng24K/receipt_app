@@ -117,8 +117,11 @@ def facts_html(result: pipeline.CheckResult) -> str:
             return f'<div class="ui-fact"><span class="k">{label}</span><span class="v none">Not found</span></div>'
         return f'<div class="ui-fact"><span class="k">{label}</span><span class="v {style}">{ui.esc(found.text)}</span></div>'
 
+    amount = result.field("amount")
+    note = "" if amount is None or text_rules.has_currency(amount.text) else (
+        '<p class="ui-caption">The app could not read the currency. Look at the receipt: is it $ or \u17db?</p>')
     return ('<div class="ui-facts">' + fact("Amount", "amount", "") + fact("Date and time", "date", "sm")
-            + fact("Transaction ID", "trx_id", "mono") + '</div>')
+            + fact("Transaction ID", "trx_id", "mono") + '</div>' + note)
 
 
 def scores_html(result: pipeline.CheckResult) -> str:

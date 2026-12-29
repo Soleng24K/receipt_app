@@ -113,6 +113,14 @@ The text rules look at the words and numbers, not at the pixels. A problem is on
 | ACLEDA Reference No., KHQR (17 or 18 digits) | the first 12 digits: year, month, day, hour and minute (up to 2 minutes of difference is normal) |
 | ACLEDA Reference No., QR (11 digits) | the first 4 digits: last digit of the year and day of the year (3 digits) |
 
+### Currency signs (`text_rules.clean_money`)
+
+EasyOCR does not know the riel sign (៛) and reads it as "$", and it often reads "$" as "S". So never trust the sign
+that OCR read. `clean_money()` works it out for the page and the History: the word USD or KHR first, then the row
+with the same number (two decimals = dollars, none = riel, ACLEDA only). ACLEDA prints a big amount of whole dollars
+as "30 $", so the big amount alone is not enough. When nothing shows the currency, there is no sign and the page says
+so. The text rules use the text as OCR read it.
+
 ## Database (SQLite, `data/receipts.db`)
 
 Table `checks`: `id`, `checked_at`, `image_sha256`, `trx_id`, `amount`, `date_text`,
