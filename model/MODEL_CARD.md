@@ -4,78 +4,103 @@
 
 Given one cropped field of a payment receipt (an amount, date, name, account, ID, bank or hash), it
 outputs the probability that the field was **edited**. A receipt is EDITED if a field score is at
-least **0.36**, also when the app cuts the field a little larger and smaller (the second look). If it is 0.36 or more
+least **0.58**, also when the app cuts the field a little larger and smaller (the second look). If it is 0.58 or more
 on the normal cut only, the result is Please check.
 
-## Model (version 5)
+## Model (version 6)
 
-One model: `rgb.pt` (Google Drive: `runs_v5/rgb_aug/best.pt`).
+One model: `rgb.pt` (Google Drive: `runs_v6/from_v5/best.pt`).
 
 | | |
 |---|---|
 | Architecture | EfficientNet-B0 (torchvision), about 4.0 million parameters |
 | Input | 3 channels: the normal (RGB) crop, 128 × 512 pixels. No ELA |
 | Head | Dropout (0.2) + Linear → 1 value, sigmoid = P(edited) |
-| Training | Continued from the v4 RGB model: 8 epochs of 12,000 crops, half genuine and half edited, with small random shifts and light changes |
+| Training | Continued from the v5 model: 8 epochs of 16,000 crops, half genuine and half edited, with small random shifts and light changes. Dates count double |
 
 Field crop: OCR box tightened to the ink, plus 10 px padding at 1200 px wide, corners cut with
-`int()`, fitted into 128 × 512 (left edge, centred vertically). Training code: `make_data.py` and
-`train.py` (in `receipt_training_v5.zip`), Google Colab.
+`int()`, fitted into 128 × 512 (left edge, centred vertically), the same as for v5. Training code: `make_data.py` and
+`train.py` (in `receipt_training_v6.zip`), Google Colab.
 
-**Cut-off: 0.36** on the highest field score, chosen by `train.py` on the check set below.
+**Cut-off: 0.58** on the highest field score, chosen by `train.py` on the check set below.
 
 ## Training data
 
-16,760 crops. Each one shows **one value**, never a full receipt.
+31,762 crops. Each one shows **one value**, never a full receipt.
 
 | Values | Label | Crops |
 |---|---|---|
-| From 29 real receipts | genuine | 2,584 |
+| From 144 real receipts | genuine | 9,924 |
 | Random, typed in the bank's own font | genuine | 5,500 |
-| Real, edited by code | edited | 2,246 |
+| Real, edited by code | edited | 9,128 |
 | Typed, edited by code | edited | 5,500 |
-| Edited by hand by our team | edited | 540 |
+| Edited by hand by our team (47 pictures) | edited | 1,320 |
 | From receipts edited by our code | edited | 390 |
 
-- Layouts: ABA, ACLEDA (English and Khmer), WING.
+- Layouts: ABA, ACLEDA (73 receipts in English, but only 8 in Khmer), WING.
+- Set 1 and set 2 are in the training or in the check set now, so they are no test for v6.
 - Kinds of edit: a part typed over (another font, too light, too soft, another size or not in line),
   and pasted digits.
-- The real receipts come from our own team and show real names and account numbers. The training
+- Most real receipts come from our own team and show real names and account numbers. The training
   files stay private.
 
 ## Results
 
-**Check set:** 9 real receipts and 12 receipts edited by hand. None of them are in the training data.
+**Check set:** 41 real receipts and 26 receipts edited by hand. None of them are in the training data.
+Exact boxes, every value, the model alone:
 
-| | Edited receipts caught | Real receipts flagged |
-|---|---|---|
-| **v5 in the app, every value** (OCR boxes, since 28 Dec 2026) | **11 of 12** | **0 of 9** |
-| v5 in the app before (OCR boxes, 5 fields) | 10 of 12 | 0 of 9 |
-| v5 in training (exact boxes, every value) | 11 of 12 | 0 of 9 |
-| v5 in training, all pictures sent again as JPEG | 12 of 12 | 0 of 9 |
-| v4 (average of two models, cut-off 0.70; exact boxes, 5 fields) | 5 of 12 | 2 of 9 |
+| | Cut-off | Edited receipts caught | Real receipts flagged | Same, sent again as JPEG |
+|---|---|---|---|---|
+| **v6 (`from_v5`)** | 0.58 | **25 of 26** | **0 of 41** | 26 of 26 and 0 of 41 |
+| v6 (`from_new`, trained from the start) | 0.55 | 25 of 26 | 0 of 41 | 26 of 26 and 0 of 41 |
+| v5 | 0.36 | 24 of 26 | 10 of 41 | 26 of 26 and 8 of 41 |
 
-ROC-AUC of v5 in training: 0.999 per value, 0.981 per receipt.
+- `from_v5` was chosen because it had 1 wrong value of 1,364, and `from_new` had 5.
+- These numbers are **too good**: the best epoch and the cut-off were chosen on the same pictures.
+- The one miss is an ABA date (0.10). The app finds it with the date rule.
 
-- The app misses one edited WING account number (score 0.25). Before 28 Dec it also missed a **name**,
-  because it did not read names.
-- These numbers are **optimistic**: the best epoch and the cut-off were chosen on the same pictures.
-- The cut-off is tight: two of the real check receipts have a value that scores 0.35.
+**Final test of v6 (30 Dec 2026):** 41 pictures that the model did not see in training, 15 edited and 26 real. The whole app,
+OCR boxes, run **one time** after the model and the cut-off were chosen. In every edited picture only the **date** was changed.
 
-**The whole app on the first set:** 30 real receipts and 30 edited by hand, OCR boxes, model and text
-rules (`python check_folder.py`). 21 of the real receipts and 18 of the edited ones are in the training
-data, and the text rules were made after looking at these pictures, so this shows that the app works,
-not how good it is.
+| | | Edited | Please check | Genuine |
+|---|---|---|---|---|
+| 15 edited | ACLEDA (5) | 2 | 3 | 0 |
+| | WING (10) | 2 | 8 | 0 |
+| | **all** | **4** | **11** | **0** |
+| 26 real | ABA (11) | 0 | 9 | 2 |
+| | ACLEDA (5) | 3 | 1 | 1 |
+| | WING (10) | 0 | 0 | 10 |
+| | **all** | **3** | **10** | **13** |
+
+- **No edit was missed, but half of the real receipts are not Genuine.**
+- **WING** is right on all 20 pictures. The model sees 6 of the 10 edited dates (v5: 1 of 10). The date in the ID finds all 10.
+- **ACLEDA in Khmer** does not work. Four of the five pairs have this layout (KHQR), and the app cannot tell the real ones
+  from the edited ones: the model marks the account on 3 of the 4 real ones (0.79 to 0.99), and in the last pair most
+  values are not found. The pair in English is right.
+- **ABA**: all 9 Please check results come from the name at the top, not from the model alone. On the ones we looked at, it is
+  in Khmer or it goes on on a second line. The text is read wrong or not found. One of the nine is also marked by the model (0.84).
+- **v5 on the same pictures** (cut-off 0.36): 3 / 12 / 0 for the edited ones and 1 / 13 / 12 for the real ones.
+- The model alone: 9 of 15 edited and 4 of 26 real receipts have a score of 0.58 or more, ROC-AUC 0.767 per receipt and
+  0.851 per value (8 of 15 edited dates, one of them was not found; 9 of 358 other values are marked).
+- **What this test does not show:** edited ABA receipts, and changed amounts, names or accounts. We counted the 11 ABA pictures as
+  real because the team said so; their names do not say it. One WING receipt (`Wing_real02` and its edit) was
+  checked in the app before. Without this pair: 14 of 14 edited stopped, 12 of 25 real Genuine.
+- These pictures are used now. Do not choose a model, a cut-off or a rule on them; the next version needs new ones.
+
+**The whole app on the first set** (30 real, 30 edited by hand, OCR boxes). Most of these receipts are in the training data, so this
+shows that the app works, not how good it is.
 
 | | Edited | Please check | Genuine |
 |---|---|---|---|
-| 30 edited receipts, app before (5 fields) | 25 | – | 5 |
-| **30 edited receipts, app now** | **28** | **1** | **1** |
-| 30 real receipts, app before (5 fields) | 0 | – | 30 |
-| **30 real receipts, app now** | **0** | **1** | **29** |
+| 30 edited receipts, v5 | 28 | 1 | 1 |
+| **30 edited receipts, v6** | **29** | **1** | **0** |
+| 30 real receipts, v5 | 0 | 1 | 29 |
+| **30 real receipts, v6** | **0** | **0** | **30** |
+
+15 other real ACLEDA receipts that v5 marked (Edited or Please check) are all Genuine with v6. Some of them are in the training data.
 
 **Labels.** The model learned only values and calls every label edited, so the app does not give it labels.
-`core/groups.py` checks them. We changed one label on 39 real receipts (only in memory):
+`core/groups.py` checks them. We changed one label on 39 real receipts (only in memory, with v5):
 
 | Change | Edited | Please check | Missed |
 |---|---|---|---|
@@ -88,10 +113,11 @@ not how good it is.
 There was no false alarm on the real receipts. The 2 missed rows are "Sender" (ABA) and "Exchange Rate"
 (ACLEDA): some real receipts do not have them.
 
-The two "Please check" receipts have a date in Khmer. The text rules alone (without the model) find 14 of
-the 30 edits and have no false alarm on the 30 real receipts.
+## Earlier results: version 5
 
-**Final test:** set 2, 55 pictures of 20 receipts (37 edited, 18 real). Run once in Colab, with exact
+"Now" and "the app" in this part mean the app with v5 (28 and 29 Dec 2026).
+
+**Final test of v5:** set 2, 55 pictures of 20 receipts (37 edited, 18 real). Run once in Colab, with exact
 boxes and every value. Two missing labels were added first (a changed name that is shown twice).
 
 | Pictures | Model | Edited receipts caught | Real receipts flagged |
@@ -194,25 +220,23 @@ Earlier runs on synthetic receipts, for reference:
 
 ## Limitations
 
-- **The app flags too many real receipts.** On the final test it marked 8 of 18 real receipts as Edited: all 5
-  WING receipts, because of the fee, and 3 of 8 ACLEDA receipts. The model with exact boxes flagged 1 of 18.
-  The fee is fixed since then, but the model still marks 15 of 60 other real ACLEDA receipts, most often the name at
-  the top or an amount. With the second look 3 of them are Edited and 12 Please check. Check both results in the bank
-  app. The open problems are in `docs/known_issues.md`.
-- All real receipts come from our own team, and the check set is small. Test it on receipts from
+- **The app flags too many real receipts.** On the final test of v6 only 13 of 26 real receipts were Genuine. 10 were Please
+  check (9 ABA, because of the name at the top) and 3 Edited (ACLEDA in Khmer). Check both results in the bank app. The open
+  problems are in `docs/known_issues.md`.
+- Most real receipts come from our own team, and the check set is small. Test it on receipts from
   other people.
 - A perfect edit (same font, colour and sharpness as the original) cannot be seen in the picture. An example
   is a digit copied from the same line. Of 8 receipts with a copied digit in an ID (made by our code), the
   app marks 1 Edited and 1 Please check. When another font or a blurry piece was used, it marks 9 of 11
   Edited and 2 Please check.
-- **Small pictures.** We made the 30 real receipts of the first set smaller. The model then flagged 3 of 30
+- **Small pictures (measured with v5).** We made the 30 real receipts of the first set smaller. The model then flagged 3 of 30
   at 90% of the size, 7 at 80%, 9 at 70% and 22 at 60%. It did not learn blurry small pictures. So the app
   never says Edited or Genuine for a picture less than 700 px wide, only Please check. The next training
   needs pictures made smaller.
 - The app does not check text outside the groups: the logo, the footer and the kind of transfer (WING).
 - The app cannot read Khmer text. The model looks at the pixels of a Khmer name or date, but the text
   rules cannot compare it.
-- Misses most WING edits when the picture was made smaller (see the final test). Check the original
+- v5 missed most WING edits when the picture was made smaller (see its final test). We did not measure this for v6. Check the original
   screenshot.
 - Cannot detect receipts made from scratch or real receipts sent twice (no edit traces).
 - Only the three banks it was trained on. If a bank changes the font in its app, the model needs new

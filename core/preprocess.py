@@ -1,4 +1,4 @@
-"""ELA image and field cropping, the same way as in training (model v5).
+"""ELA image and field cropping, the same way as in training (model v6).
 
 - ela_image(image) -> ELA computed on the FULL image
 - value_box(image, box, sign) -> the OCR box without the ":" in front of the value, and with the whole "-"
@@ -10,7 +10,7 @@
 - prepare_fields(image, boxes, margins) -> model input for every field box
 Owner: Thy Sovanrina.
 
-The v5 model reads the RGB channels only. The ELA channels are still made, the same way as in
+The v6 model reads the RGB channels only. The ELA channels are still made, the same way as in
 training, so an RGB + ELA model can be used again.
 
 crop_box() and fit() do the same as cut() and fit() in the v5 training code. ink_box() comes from
@@ -176,7 +176,7 @@ def _normalise(img: Image.Image) -> np.ndarray:
 def to_input(rgb_crop: Image.Image, ela_crop: Image.Image) -> np.ndarray:
     """Stack RGB then ELA into a 6 x 128 x 512 float32 array, ImageNet-normalised per channel.
 
-    An RGB + ELA model reads all 6 channels; the v5 model reads the first 3.
+    An RGB + ELA model reads all 6 channels; the v6 model reads the first 3.
     """
     return np.concatenate([_normalise(rgb_crop), _normalise(ela_crop)], axis=0).astype(np.float32)
 

@@ -1,4 +1,4 @@
-"""Load the trained model and score receipt fields (model v5).
+"""Load the trained model and score receipt fields (model v6).
 
 - model_problem() -> why the model cannot be used yet (missing package or weights), or None
 - build_model(in_ch) -> EfficientNet-B0 with `in_ch` input channels and one output
@@ -37,7 +37,7 @@ def model_problem(path: Path | None = None) -> str | None:
         return (f"PyTorch is not installed ({', '.join(missing)} missing). "
                 "Run `python -m pip install -r requirements.txt`.")
     if not path.exists():
-        return ("The model file is not in the model folder yet. Copy `runs_v5/rgb_aug/best.pt` "
+        return ("The model file is not in the model folder yet. Copy `runs_v6/from_v5/best.pt` "
                 f"from Google Drive as `{path.name}`.")
     return None
 
@@ -94,7 +94,7 @@ def load_model(path: Path | None = None) -> Any:
 def score_fields(model: Any, inputs: dict[str, np.ndarray]) -> dict[str, float]:
     """Per field: sigmoid(model(RGB crop)), the probability that the field was edited.
 
-    Each input is 6 x 128 x 512 (RGB then ELA). The v5 model reads the 3 RGB channels only.
+    Each input is 6 x 128 x 512 (RGB then ELA). The v6 model reads the 3 RGB channels only.
     """
     import torch
 

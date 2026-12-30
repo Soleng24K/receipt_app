@@ -85,14 +85,14 @@ def test_model_page_without_results(app_dir: Path) -> None:
     assert not at.exception
     text = page_text(at)
     assert "No test results yet" in text and "No trade-off table yet" in text
-    assert "Cut-off in use: 0.36" in text
+    assert "Cut-off in use: 0.58" in text
 
 
 def test_model_page_with_results(app_dir: Path) -> None:
     write_results(app_dir)  # its 0.42 cut-off must be ignored: the app uses config.RECEIPT_CUTOFF
     at = open_page("pages/2_Model.py")
     assert not at.exception
-    assert at.slider(key="cut").value == 0.36
+    assert at.slider(key="cut").value == 0.58
     assert "87.1%" in page_text(at) and "Chosen cut-off" in page_text(at)
     assert "Tested on 10 receipts." in page_text(at)
     assert "Misses edits in &lt; 5 px text." in page_text(at)  # text from the file is escaped
