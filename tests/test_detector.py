@@ -1,4 +1,4 @@
-"""The v5 model loads and scores each field from its RGB crop. Model tests need torch."""
+"""The v6 model loads and scores each field from its RGB crop. Model tests need torch."""
 
 from __future__ import annotations
 
@@ -22,8 +22,8 @@ def test_decide_needs_scores() -> None:
         detector.decide({}, 0.36)
 
 
-def test_receipt_cutoff_is_the_one_chosen_with_the_v5_model() -> None:
-    assert config.RECEIPT_CUTOFF == 0.36
+def test_receipt_cutoff_is_the_one_chosen_with_the_v6_model() -> None:
+    assert config.RECEIPT_CUTOFF == 0.58
 
 
 def test_model_problem_names_the_missing_file(tmp_path: Path) -> None:

@@ -1,15 +1,15 @@
 # Model file
 
-Model **v5** is one file. Copy it from Google Drive (`MyDrive/receipt_project/`) and rename it:
+Model **v6** is one file. Copy it from Google Drive (`MyDrive/receipt_project/`) and rename it:
 
 | Copy from Drive | Save here as | What it is |
 |---|---|---|
-| `runs_v5/rgb_aug/best.pt` | `rgb.pt` | RGB model, 3 input channels |
+| `runs_v6/from_v5/best.pt` | `rgb.pt` | RGB model, 3 input channels |
 
 Until it is here, the Verify page shows "Setup needed".
 
-Every model in Drive is called `best.pt`, so make sure you take the one from `rgb_aug`. The app
-refuses a file from a `both` folder, but it cannot tell `rgb` and `rgb_aug` apart.
+Every model in Drive is called `best.pt`, so make sure you take the one from `runs_v6/from_v5`. The app
+refuses a file from a `both` folder, but it cannot tell this model and `from_new` or v5 apart.
 
 `MODEL_CARD.md` describes the model, its training data and its limits.
 
@@ -27,17 +27,17 @@ works, and a `module.` prefix (from DataParallel) is removed.
 
 ## The cut-off
 
-A receipt is EDITED when its highest field score is at least **0.36**. This is `RECEIPT_CUTOFF` in
-`core/config.py`. It belongs to this model file: it is the `cutoff` in `runs_v5/rgb_aug/metrics.json`,
-chosen on 9 real and 12 hand-edited receipts. A new model needs its own cut-off, so always change
+A receipt is EDITED when its highest field score is at least **0.58**. This is `RECEIPT_CUTOFF` in
+`core/config.py`. It belongs to this model file: it is the `cutoff` in `runs_v6/from_v5/metrics.json`,
+chosen on 41 real and 26 hand-edited receipts. A new model needs its own cut-off, so always change
 both together.
 
 ## Optional: results for the Model page
 
-These two files are only shown on the Model page. The app works without them. They now hold the v5
-final test (set 2, pictures as they are). A new model needs new ones.
+These two files are only shown on the Model page. The app works without them. They now hold the final
+test of v6 (`new_final_test`, the model alone, with the boxes of the app). A new model needs new ones.
 
-Do **not** copy `metrics.json` from `runs_v5`: v5 training writes it in another format, and the page
+Do **not** copy `metrics.json` from `runs_v6`: the training writes it in another format, and the page
 would show only dashes. Write one in the format below.
 
 **`metrics.json`**: test results. Any of these numbers are shown if present (fractions or
