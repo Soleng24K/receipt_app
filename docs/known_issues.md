@@ -18,7 +18,6 @@ Never write names, account numbers or IDs from a real receipt in this file. File
 | 15 | ABA | The model is not sure about a name in Khmer. Result: **Please check** on 4 of 106 receipts | `IMG_6637`, `IMG_6538`, `IMG_6485`, `IMG_6549` | More Khmer names in the next training, and OCR that can read Khmer |
 | 16 | ABA | On a narrow screen ABA prints a long account in two lines, and the first line is taken for a value without a label. Result: **Please check** | `IMG_0963` | Join the two lines, as for "Purpose" (ACLEDA) |
 | 17 | ABA | The model did not learn the "APV", "Purchase #" and "Transaction #" of shop payments. The app scores them, but we do not know if it finds an edit there | all shop payments | Edit some by hand and check them. Add them to the next training |
-
 | 19 | ACLEDA | The model marks the "Reference No." of a real payment with KHQR (0.597), but not on every cut. Result: **Please check** | `AC_Real_Reciept` | See "The score moves" below. More real receipts of this layout in the next training |
 | 20 | ACLEDA | A screen about a reward of the bank is not a payment, and the app does not know it. Result: **Please check**, and that is right | a picture from Facebook | Nothing to fix: it does not show that a customer paid |
 
@@ -42,8 +41,8 @@ more real ACLEDA receipts must fix it.
 |---|---|---|---|
 | 9 | WING | An edited account number scores only 0.25. Result: **Genuine** | `wing_004_edit_account` |
 | 10 | WING | Most edits are missed when the picture was made smaller (1 of 10 caught at 900 px wide) | final test, see `model/MODEL_CARD.md` |
-
-| 21 | ACLEDA, WING | The model does not see an edited date on two new pictures. The text rule finds it, because the ID has the day in it. Result: **Please check**. ABA has no day in its IDs, so there only the model can find it | `AC_Fake_Reciept_date` (0.16), `wing_edit_date and time` (0.34) |
+| 21 | ACLEDA, WING | The model does not see an edited date on two new pictures. The text rule finds it, because the ID has the day in it. Result: **Please check**. For ABA see 23 | `AC_Fake_Reciept_date` (0.16), `wing_edit_date and time` (0.34) |
+| 23 | ABA | The model misses edited dates: 3 of 6 new ones were Genuine, with 0.0 to 0.5 for the date. Now the date is compared with the day that the ID shows, and all 6 are Edited or **Please check**. Still missed: a changed time, and a date moved by a day or two (more days when the last point of `config.ABA_ID_POINTS` is old) | ABA pictures with an edited date, 29 Dec 2026 |
 
 ## Other
 

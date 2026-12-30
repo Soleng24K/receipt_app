@@ -74,6 +74,7 @@ The text rules compare the words and numbers on the receipt:
 | The big amount at the top is the same as the amount in the rows | all |
 | The name at the top is also in the rows | ACLEDA, ABA ("Received from") |
 | The date is the same as the date inside the ID (KHQR: the time too) | ACLEDA, WING |
+| The date is close to the day that the ID shows (the ID goes up with time) | ABA |
 
 The model (version 5) was trained on small pictures of **single values**: values from 29 real
 receipts of our own team, and random values typed in each bank's own font. The edits were made by
@@ -216,6 +217,8 @@ PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
 - Text outside the groups is not checked: the logo, the footer, and the kind of transfer on WING receipts.
 - The model misses most WING edits when the picture was made smaller (1 of 10 caught at 900 px wide).
   A changed date is still found by the text rule. Check the original screenshot.
+- ABA: the date is compared with the day that the ID shows, and that needs recent receipts. Add a point to
+  `config.ABA_ID_POINTS` every month. A changed time, or a date moved by a day or two, is not found this way.
 - All real receipts used for training and checking came from our own team, so accuracy on other
   people's receipts may be lower.
 - Supports the three receipt layouts we collected (ABA, ACLEDA, WING). If a bank changes its font,
