@@ -4,8 +4,8 @@
 
 Given one cropped field of a payment receipt (an amount, date, name, account, ID, bank or hash), it
 outputs the probability that the field was **edited**. A receipt is EDITED if a field score is at
-least **0.58**, also when the app cuts the field a little larger and smaller (the second look). If it is 0.58 or more
-on the normal cut only, the result is Please check.
+least **0.58** on at least 3 of 5 cuts: the normal one and four that are a little larger or smaller (the second look). On 1 or 2
+cuts the result is Please check.
 
 ## Model (version 6)
 
@@ -98,6 +98,23 @@ shows that the app works, not how good it is.
 | **30 real receipts, v6** | **0** | **0** | **30** |
 
 15 other real ACLEDA receipts that v5 marked (Edited or Please check) are all Genuine with v6. Some of them are in the training data.
+
+**Fewer Please check (30 Dec 2026, after the final test).** The rules of the app were changed, not the model or the cut-off: a
+date that does not fit the ID and two different amounts are Edited, 3 of 5 cuts are enough, and ABA names in Khmer or on two
+lines are read. The final test was not run again. On other receipts, before and after:
+
+| | | Edited | Please check | Genuine |
+|---|---|---|---|---|
+| 79 edited by hand (25 ABA, 32 ACLEDA, 22 WING) | before | 74 | 5 | 0 |
+| | **now** | **76** | **3** | **0** |
+| 95 real ABA (88 not seen by the model) | before | 3 | 22 | 70 |
+| | **now** | **0** | **2** | **93** |
+| 28 real ACLEDA in Khmer (not seen by the model) | before | 6 | 22 | 0 |
+| | **now** | **0** | **28** | **0** |
+| 16 real WING | before and now | 0 | 0 | 16 |
+
+Most of the edited receipts were used to train or choose the model. We looked at 64 of the 88 new ABA receipts when we made the
+changes. The other 24 were only used for the last check: all 24 are Genuine.
 
 **Labels.** The model learned only values and calls every label edited, so the app does not give it labels.
 `core/groups.py` checks them. We changed one label on 39 real receipts (only in memory, with v5):
@@ -221,7 +238,8 @@ Earlier runs on synthetic receipts, for reference:
 ## Limitations
 
 - **The app flags too many real receipts.** On the final test of v6 only 13 of 26 real receipts were Genuine. 10 were Please
-  check (9 ABA, because of the name at the top) and 3 Edited (ACLEDA in Khmer). Check both results in the bank app. The open
+  check (9 ABA, because of the name at the top) and 3 Edited (ACLEDA in Khmer). The ABA names were fixed after it. ACLEDA
+  receipts in Khmer are always Please check now, until a model has learned them. Check both results in the bank app. The open
   problems are in `docs/known_issues.md`.
 - Most real receipts come from our own team, and the check set is small. Test it on receipts from
   other people.

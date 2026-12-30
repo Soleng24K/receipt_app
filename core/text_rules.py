@@ -157,7 +157,7 @@ def _digits(text: str) -> str:
 
 def read_amount(text: str | None) -> float | None:
     """The number in an amount: "-12.44 USD" -> 12.44, "17,500.00 KHR" -> 17500.0."""
-    m = re.search(r"\d[\d,.]*", str(text or ""))
+    m = re.search(r"\d[\d,.]*", re.sub(r"(?<=[\d,.])[oO]|[oO](?=[\d,.])", "0", str(text or "")))  # "2o,000" is 20,000
     if not m:
         return None
     t = m[0].rstrip(".,")
@@ -189,6 +189,10 @@ def same_name(a: str, b: str) -> bool | None:
     pairs = [(_letters(x), _letters(y)) for x in (a, re.sub(r"\(.*", "", a))
              for y in (b, re.sub(r"\(.*", "", b))]
     pairs = [(x, y) for x, y in pairs if len(x) >= 3 and len(y) >= 3]
+    for x, y in pairs:  # a long name is cut off at the top, or goes on on a second line in the row
+        short = min(len(x), len(y))
+        if short >= 12 and SequenceMatcher(None, x[:short], y[:short]).ratio() >= 0.85:
+            return True
     return any(SequenceMatcher(None, x, y).ratio() >= 0.75 for x, y in pairs) if pairs else None
 
 
@@ -211,7 +215,8 @@ def check_text(layout: str | None, texts: dict[str, str], circle: str | None = N
     rules = [_rule("kind of value", wrong or tuple(texts), not wrong,
                    "Another kind of value than expected: " + ", ".join(config.FIELDS[f] for f in wrong) + ".")]
     if layout == "ABA" and circle and "name_top" not in unreadable:
-        words = re.findall(r"[A-Z]+", texts.get("name_top", "").upper())
+        whole = [texts[f] for f in ("sender", "receiver") if f in texts and same_name(texts.get("name_top", ""), texts[f])]
+        words = re.findall(r"[A-Z]+", " ".join([texts.get("name_top", ""), *whole]).upper())  # the last word can be cut off
         first = {w[0] + v[0] for w in words[:1] for v in words[1:]}  # first word with any later word
         rules.append(_rule("circle and name", ("name_top",), circle in first if first else None,
                            f"The circle says {circle}, but that is not how the name at the top starts."))

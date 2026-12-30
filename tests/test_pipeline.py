@@ -180,8 +180,44 @@ def test_flagged_khmer_name_means_please_check(tmp_path: Path) -> None:
     def run(unsure: str) -> pipeline.CheckResult:
         return pipeline.verify_receipt(receipt_png(), reader=FakeReader(items, unsure), receipt_cutoff=0.70, db_path=tmp_path / f"{unsure}.db",
                                        scorer=lambda inputs: {n: 0.9 if n == "name_top" else 0.1 for n in inputs})
-    assert run("8821 n").unsure == ["name_top"] and run("8821 n").state == "CHECK"  # the model saw few Khmer names
-    assert run("").unsure == [] and run("").state == "EDITED"
+    for unsure in ("8821 n", ""):  # a few digits in the place of the name: Khmer, also when OCR is sure about them
+        assert run(unsure).unsure == ["name_top"] and run(unsure).state == "CHECK"  # the model saw few Khmer names
+
+
+def test_numbers_that_do_not_fit_are_edited(tmp_path: Path) -> None:
+    """The date and the ID, and the two amounts, are the same on every real receipt. Names are only "please check"."""
+    amount = check([("-52.00 USD", box) if text == "-25.00 USD" else (text, box) for text, box in FULL], tmp_path / "a.db")
+    assert amount.state == "EDITED" and [r.name for r in amount.broken] == ["same amount"] and not amount.flagged
+    wing = [("16-03-2026 | 09:10:11 AM" if "|" in text else text, box) for text, box in WING]
+    date = check(wing, tmp_path / "w.db")
+    assert date.state == "EDITED" and [r.name for r in date.broken] == ["date and ID"]
+    real = check(WING, tmp_path / "w2.db")
+    assert real.result == "GENUINE" and not real.broken and "date and ID" not in real.warnings
+    [saved] = db.list_checks(path=tmp_path / "w.db")
+    assert saved.state == "EDITED" and "date and ID" in saved.warnings
+    small = pipeline.verify_receipt(receipt_png(600), reader=FakeReader(wing), scorer=scorer(0.1), receipt_cutoff=0.7,
+                                    db_path=tmp_path / "s.db")
+    assert small.state == "CHECK" and not small.broken  # OCR makes more mistakes on a small picture
+
+
+def test_amount_that_ocr_read_badly_is_only_please_check(tmp_path: Path) -> None:
+    items = [("-52.00 USD", box) if text == "-25.00 USD" else (text, box) for text, box in FULL]
+    result = pipeline.verify_receipt(receipt_png(), reader=FakeReader(items, "-52.00 USD"), scorer=scorer(0.1), receipt_cutoff=0.7,
+                                     db_path=tmp_path / "r.db")
+    assert result.state == "CHECK" and not result.broken and [r.name for r in result.problems] == ["same amount"]
+
+
+@pytest.mark.parametrize("sender, state", [("SOK DARA AND CHAN BOPHA AND LY MONY", "GENUINE"), ("KIM SREY AND LONG VANNAK AND CO", "CHECK")])
+def test_long_name_at_the_top_is_compared_and_not_scored(tmp_path: Path, sender: str, state: str) -> None:
+    """ABA fades out the end of a long name, and the model takes that for an edit."""
+    top = [("SOK DARA AND CHAN", (310, 220, 520, 240)), ("BOPHA AND LY", (180, 243, 330, 256))]
+    row = [("Sender:", (40, 420, 130, 442)), (sender, (300, 420, 560, 442))]
+    items = [i for i in FULL if i[0] not in ("SOK DARA", "To account:", "003 333 444")]
+    items = [("Received from", box) if text == "Transfer to" else ("25.00 USD", box) if text == "-25.00 USD" else
+             ("SM", box) if text == "SD" else (text, box) for text, box in items] + top + row
+    result = check(items, tmp_path / "r.db")
+    assert result.field("name_top").score is None and result.field("sender").score is not None
+    assert ("not sure: name_top" in result.warnings) == (state == "CHECK") and "circle and name" not in result.warnings
 
 
 class CutScorer:
@@ -200,25 +236,24 @@ def second_look(path: Path, **scores: list[float]) -> tuple[pipeline.CheckResult
     return pipeline.verify_receipt(receipt_png(), reader=FakeReader(FULL), scorer=score, receipt_cutoff=0.36, db_path=path), score
 
 
-def test_marked_on_every_cut_is_edited(tmp_path: Path) -> None:
-    result, score = second_look(tmp_path / "r.db", amount=[0.9, 0.8, 0.36, 0.7, 0.9])
-    assert result.state == "EDITED" and [f.name for f in result.flagged] == ["amount"] and not result.unsure
+@pytest.mark.parametrize("cuts", [[0.8, 0.36, 0.7, 0.9], [0.9, 0.1, 0.9, 0.35], [0.0, 0.0, 0.4, 0.4]])
+def test_marked_on_most_cuts_is_edited(tmp_path: Path, cuts: list[float]) -> None:
+    result, score = second_look(tmp_path / "r.db", amount=[0.9, *cuts])
+    assert result.state == "EDITED" and [f.name for f in result.flagged] == ["amount"] and not result.moving
     assert score.calls[1:] == [{"amount"}] * 4 and result.max_score == 0.9  # only the marked value is cut again
 
 
-@pytest.mark.parametrize("cuts", [[0.35, 0.9, 0.9, 0.9], [0.9, 0.9, 0.9, 0.1], [0.0, 0.0, 0.0, 0.0]])
-def test_not_marked_on_every_cut_is_please_check_and_never_genuine(tmp_path: Path, cuts: list[float]) -> None:
+@pytest.mark.parametrize("cuts", [[0.35, 0.9, 0.1, 0.1], [0.0, 0.0, 0.0, 0.0]])
+def test_marked_on_one_or_two_cuts_is_please_check_and_never_genuine(tmp_path: Path, cuts: list[float]) -> None:
     result, _ = second_look(tmp_path / "r.db", name_top=[0.6, *cuts])
-    assert result.state == "CHECK" and not result.flagged and result.unsure == result.moving == ["name_top"]
+    assert result.state == "CHECK" and not result.flagged and result.moving == ["name_top"] and not result.unsure
     assert result.field("name_top").score == 0.6 and result.warnings == ["not sure: name_top"]
-    [saved] = db.list_checks(path=tmp_path / "r.db")
-    assert saved.state == "CHECK" and saved.warnings == ("not sure: name_top",)
 
 
 def test_one_sure_value_is_enough_for_edited(tmp_path: Path) -> None:
-    result, score = second_look(tmp_path / "r.db", amount=[0.9] * 5, date=[0.5, 0.1, 0.9, 0.9, 0.9])
+    result, score = second_look(tmp_path / "r.db", amount=[0.9] * 5, date=[0.5, 0.1, 0.1, 0.1, 0.9])
     assert result.state == "EDITED" and [f.name for f in result.flagged] == ["amount"] and result.moving == ["date"]
-    assert score.calls[1] == {"amount", "date"} and score.calls[2:] == [{"amount"}] * 3  # one low cut is enough
+    assert score.calls[1:] == [{"amount", "date"}] * 4
 
 
 def test_no_second_look_when_nothing_is_marked_or_the_picture_is_small(tmp_path: Path) -> None:
@@ -228,6 +263,15 @@ def test_no_second_look_when_nothing_is_marked_or_the_picture_is_small(tmp_path:
     small = pipeline.verify_receipt(receipt_png(600), reader=FakeReader(FULL), scorer=score, receipt_cutoff=0.36,
                                     db_path=tmp_path / "s.db")
     assert small.state == "CHECK" and small.unsure == ["amount"] and not small.moving and len(score.calls) == 1
+
+
+def test_acleda_receipt_in_khmer_is_never_edited_or_genuine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The model learned only a few of them and marks many real ones."""
+    monkeypatch.setattr(ocr, "detect_layout", lambda items: "ACLEDA")  # no label can be read
+    items = [("8.50 $", (180, 160, 420, 210)), ("SOK DARA", (180, 120, 300, 140)), ("097 111 222", (380, 300, 560, 322))]
+    for name, amount in (("a", 0.9), ("b", 0.1)):
+        result = check(items, tmp_path / f"{name}.db", amount=amount)
+        assert result.khmer_rows and result.state == "CHECK" and not result.flagged and "ACLEDA in Khmer" in result.warnings
 
 
 def test_unknown_layout_means_please_check(tmp_path: Path) -> None:

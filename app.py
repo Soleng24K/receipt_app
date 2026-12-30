@@ -57,7 +57,8 @@ def verdict_html(result: pipeline.CheckResult) -> str:
             listed = names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
             score_part = "Its score" if len(names) == 1 else "The highest score"
             body += (f"The {ui.esc(listed)} {'looks' if len(names) == 1 else 'look'} edited. {score_part}, "
-                     f"<b>{result.max_score:.2f}</b>, is at or above the cut-off of {cutoff}. ")
+                     f"<b>{max(f.score for f in flagged):.2f}</b>, is at or above the cut-off of {cutoff}. ")
+        body += "".join(f"{ui.esc(r.message)} " for r in result.broken)
         body += "Check this payment another way before you accept it."
         return (f'<div class="ui-verdict bad" role="status">{ui.icon("alert")}<div>'
                 f'<span class="ui-eyebrow">Result</span><span class="ui-word">Edited</span><p>{body}</p></div></div>')
@@ -72,12 +73,14 @@ def verdict_html(result: pipeline.CheckResult) -> str:
             if result.unsure:
                 reasons.append(f"The model marks the {names(result.unsure)}, but on a small picture it is often wrong.")
         else:
-            khmer = [name for name in result.unsure if name not in result.moving]
-            if khmer:
-                reasons.append(f"The {names(khmer)} is in Khmer, so the app cannot read it, and it looks unusual.")
+            if result.khmer_rows:
+                reasons.append("This ACLEDA receipt is in Khmer. The model has not learned enough of these yet, so it cannot "
+                               "say if it is real or edited.")
+            elif result.unsure:
+                reasons.append(f"The app cannot check the {names(result.unsure)}: it is in Khmer or too long for one line.")
             if result.moving:
-                reasons.append(f"The model marks the {names(result.moving)}, but not every time when it looks again. "
-                               "This happens on real receipts too, so compare it with your bank app.")
+                reasons.append(f"The model marks the {names(result.moving)}, but not on most of its five looks. "
+                               "Compare it with your bank app.")
         if not result.layout:
             reasons.append("The app does not know this layout. The model only learned ABA, ACLEDA and WING receipts.")
         reasons += [ui.esc(g.message) for g in result.wrong_rows]
@@ -128,7 +131,7 @@ def scores_html(result: pipeline.CheckResult) -> str:
     rows = ""
     for f in result.scored:
         flag = f.score >= result.receipt_cutoff
-        badge = "" if not flag else ui.chip("warn", "Not sure", "warn") if f.name in result.unsure else ui.chip(
+        badge = "" if not flag else ui.chip("warn", "Not sure", "warn") if f.name in (*result.unsure, *result.moving) else ui.chip(
             "bad", "Looks edited", "alert")
         row_class = ' class="flag"' if flag else ""
         rows += (f'<tr{row_class}><th scope="row">{ui.esc(f.label)}</th>'
@@ -151,7 +154,8 @@ def rules_html(result: pipeline.CheckResult) -> str:
     layout_chip = chips[text_rules.PROBLEM if result.layout_problems else text_rules.OK if readable else text_rules.NOT_CHECKED]
     checks = [(f"Labels of the {len(states)} groups" if states else "Labels of the groups", bool(result.wrong_rows), label_chip),
               ("Rows and title fit the layout", bool(result.layout_problems), layout_chip)]
-    checks += [(ui.RULE_LABELS[r.name], r.status == text_rules.PROBLEM, chips[r.status]) for r in result.rules]
+    checks += [(ui.RULE_LABELS[r.name], r.status == text_rules.PROBLEM,
+                ui.chip("bad", "Does not fit", "alert") if r in result.broken else chips[r.status]) for r in result.rules]
     rows = "".join(f'<tr{" class=flag" if wrong else ""}><th scope="row">{ui.esc(name)}</th><td>{chip}</td></tr>'
                    for name, wrong, chip in checks)
     return ('<div class="ui-head"><h3>Layout and group checks</h3><span class="ui-caption">Do the labels and values fit '
@@ -287,7 +291,7 @@ with left:
     show_groups = toggle2.toggle("Show groups", value=True, key="show_groups", disabled=not result.rows)
     shown = pipeline.open_image(data)
     if show_boxes:
-        shown = pipeline.draw_field_boxes(shown, result.fields, result.receipt_cutoff, result.unsure)
+        shown = pipeline.draw_field_boxes(shown, result.fields, result.receipt_cutoff, [*result.unsure, *result.moving])
     if show_groups:
         shown = pipeline.draw_group_boxes(shown, result.rows, result.small, result.top_group)
     st.image(shown, width="stretch")
@@ -316,12 +320,13 @@ with right:
             "Each score, from 0 to 1, is how likely a field is to be edited. The model looks at the "
             "picture of each value, for example at letters in another font, too light, too blurry "
             "or not in line. "
-            "The receipt is marked **Edited** when its highest field score reaches the cut-off.\n\n"
+            "When a score reaches the cut-off, the app cuts the field in four other ways and looks again. "
+            "The receipt is **Edited** when most of these five looks reach the cut-off.\n\n"
             "The layout and group checks look at the words and numbers. A group is a label and its value. A bank "
             "always prints the same labels, so a changed label makes the receipt **Edited** too. A transaction ID "
-            "cannot look like an amount, both amounts must be the same, and the date must fit the date inside an "
-            "ACLEDA or WING ID. When one of these checks is not sure, a field was not found or the picture is too "
-            "small, the result is **Please check**.\n\n"
+            "cannot look like an amount, both amounts must be the same, and the date must fit the transaction ID. "
+            "When the amounts or the date do not fit, the receipt is **Edited**. When a name does not fit, a field was "
+            "not found or the picture is too small, the result is **Please check**.\n\n"
             "A **Genuine** result does not prove that the money arrived. A receipt made from scratch, "
             "or a real receipt sent twice, has no editing marks. When in doubt, check the payment "
             "notifications in your bank app.")

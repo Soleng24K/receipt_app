@@ -63,6 +63,7 @@ class Field:
     text: str
     box: Box
     confidence: float = 1.0  # how sure OCR was about the text
+    two_lines: bool = False  # a long name at the top (ABA): the text is of both lines, the box of the first one
 
 
 def ocr_problem() -> str | None:
@@ -270,18 +271,25 @@ def _find_labels(items: list[TextItem]) -> tuple[list[tuple[TextItem, str, str]]
     return labels, used
 
 
-def _words_right_of(label: TextItem, pool: list[TextItem]) -> list[TextItem]:
+def _words_right_of(label: TextItem, pool: list[TextItem], at_top: bool = False) -> list[TextItem]:
     """The name or bank printed to the right of a label. It needs at least two letters, or it is a Khmer name (see below)."""
-    right = sorted((i for i in pool if _same_line(label, i) and i.box[0] >= label.box[2] - 2),
+    space = 0.2 * label.height if at_top else 2  # the box of a Khmer name is wide and can touch the label
+    right = sorted((i for i in pool if _same_line(label, i) and i.box[0] >= label.box[2] - space),
                    key=lambda i: i.box[0])
     parts = _join_line(right[0], pool) if right else []
     letters = len(re.findall(r"[^\W\d_]", " ".join(p.text for p in parts)))
-    return parts if letters >= 2 or any(_like_digits(p) for p in parts) else []
+    khmer = any(_like_digits(p) for p in parts) or (at_top and _short_number(" ".join(p.text for p in parts)))
+    return parts if letters >= 2 or khmer else []
 
 
 def _like_digits(item: TextItem) -> bool:
     """Digits that OCR is not sure about: this is how it reads some names in Khmer."""
     return _mostly_numeric(item.text) and item.confidence < config.DIGIT_NAME_READABLE
+
+
+def _short_number(text: str) -> bool:
+    """A few digits in the place of the name at the top: OCR reads a Khmer name like this, also when it is sure."""
+    return _mostly_numeric(text) and not re.search(r"[,.]", text) and len(_DIGIT.findall(text)) <= config.KHMER_NAME_DIGITS
 
 
 def _value_near(label: TextItem, pool: list[TextItem]) -> list[TextItem]:
@@ -374,7 +382,7 @@ def _hero_amount(items: list[TextItem]) -> TextItem | None:
 def _name_next_to(hero: TextItem, pool: list[TextItem], above: bool) -> list[TextItem]:
     """The line just above (ACLEDA) or below (ABA payments) the big amount, starting at the same place."""
     lines = [i for i in pool if abs(i.box[0] - hero.box[0]) <= hero.height
-             and (above or not _mostly_numeric(i.text) or _like_digits(i))  # a Khmer name can be read as numbers
+             and (above or not _mostly_numeric(i.text) or _like_digits(i) or _short_number(i.text))  # a Khmer name
              and 0 < (hero.cy - i.cy if above else i.cy - hero.cy) <= 2 * hero.height]
     return _join_line(min(lines, key=lambda i: abs(i.cy - hero.cy)), pool) if lines else []
 
@@ -388,7 +396,10 @@ def _loose_id(pool: list[TextItem], items: list[TextItem]) -> TextItem | None:
 
 def unreadable_name(field: Field) -> bool:
     """Is this a name that OCR could not read, like a name in Khmer?"""
-    limit = config.DIGIT_NAME_READABLE if _mostly_numeric(field.text) else config.NAME_READABLE
+    if field.name == "name_top" and _short_number(field.text):
+        return True
+    strange = _mostly_numeric(field.text) or re.search(r"[\d{}\[\]|~^]", field.text)  # like "6u8u {s"
+    limit = config.DIGIT_NAME_READABLE if strange else config.NAME_READABLE
     return field.name in ("name_top", "sender", "receiver") and field.confidence < limit
 
 
@@ -454,7 +465,7 @@ def find_fields(items: list[TextItem]) -> dict[str, Field]:
                 continue
             if rest:
                 take_rest(name, label_item, rest)
-            elif parts := _words_right_of(label_item, pool):
+            elif parts := _words_right_of(label_item, pool, at_top=name == "name_top"):
                 take(name, parts)
             continue
         if rest:
@@ -475,6 +486,14 @@ def find_fields(items: list[TextItem]) -> dict[str, Field]:
     if "name_top" not in fields and hero is not None and layout in ("ABA", "ACLEDA"):
         if parts := _name_next_to(hero, pool, above=layout == "ACLEDA"):
             take("name_top", parts)
+    if layout == "ABA" and hero is not None and "name_top" in fields:
+        name = fields["name_top"]
+        middle, high = (name.box[1] + name.box[3]) / 2, name.box[3] - name.box[1]
+        below = [i for i in pool if abs(i.box[0] - hero.box[0]) <= 0.5 * hero.height and 0.5 * high < i.cy - middle <= 1.6 * high]
+        if below:
+            more = _join_line(min(below, key=lambda i: i.cy), pool)
+            fields["name_top"] = replace(name, text=" ".join([name.text, *(p.text.strip() for p in more)]), two_lines=True)
+            pool = [i for i in pool if i not in more]
     if layout == "ABA" and not {"trx_id", "id2"} <= set(fields):
         if loose := _loose_id(pool, items):
             take("id2" if "trx_id" in fields else "trx_id", [loose])
