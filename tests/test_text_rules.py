@@ -6,12 +6,13 @@ from datetime import date
 
 import pytest
 
-from core import text_rules
+from core import config, text_rules
 from core.ocr import KHMER_DATE_TEXT
-from core.text_rules import (check_text, day_in_id, fits_label, minutes_in_id, problems, read_amount, read_day,
-                             read_minutes, same_amount, same_name)
+from core.text_rules import (check_text, day_in_id, day_of_aba_id, fits_label, minutes_in_id, problems, read_amount,
+                             read_day, read_minutes, same_amount, same_name)
 
-ABA = {"name_top": "SOK DARA", "sender": "SOK DARA", "amount": "8.50 USD", "amount2": "8.50 USD"}
+ABA = {"name_top": "SOK DARA", "sender": "SOK DARA", "amount": "8.50 USD", "amount2": "8.50 USD", "trx_id": "50742123456",
+       "date": "Mar 15, 2026 09:10 AM"}
 WING = {"amount": "$8.50", "amount2": "- $8.50", "date": "15-03-2026 | 09:10:11 AM", "trx_id": "111111126074ABCD"}
 KHQR = {"name_top": "SOK DARA", "sender": "SOK DARA", "receiver": "CHAN BOPHA", "amount": "12,000 $",
         "amount2": "+12,000 KHR", "date": "15-Mar-2026 09.10 AM", "trx_id": "a1b2c3d4", "id2": "20260315091011123"}
@@ -110,6 +111,42 @@ def test_date_must_fit_the_id(layout: str, texts: dict[str, str]) -> None:
     [problem] = problems(check_text(layout, edited))
     assert problem.name == "date and ID" and "15 Mar 2026" in problem.message
     assert status(layout, {**texts, "date": "Khmer date (not read)"}, "date and ID") == "not checked"
+
+
+def aba_id(day: date) -> str:
+    """A made-up ABA ID of this day, from the known points."""
+    known = [(date(*d).toordinal(), n) for d, n in config.ABA_ID_POINTS.items()]
+    (d0, n0), (d1, n1) = next((a, b) for a, b in zip(known, known[1:]) if a[0] <= day.toordinal() <= b[0])
+    return f"{n0 + (n1 - n0) * (day.toordinal() + .5 - d0) / (d1 - d0):.0f}123456"
+
+
+def test_aba_id_shows_about_which_day_it_is() -> None:
+    texts = {**ABA, "trx_id": aba_id(date(2026, 3, 15)), "date": "Mar 15, 2026 09:10 AM"}
+    assert status("ABA", texts, "date and ID") == "ok" and problems(check_text("ABA", texts, "SD")) == []
+    for near in ("Mar 14", "Mar 16"):  # the ID is not exact, so a day more or less is fine
+        assert status("ABA", {**texts, "date": f"{near}, 2026 09:10 AM"}, "date and ID") == "ok", near
+    for far in ("Mar 10, 2026", "Mar 20, 2026", "Mar 15, 2025", "Feb 15, 2026"):
+        [problem] = problems(check_text("ABA", {**texts, "date": f"{far} 09:10 AM"}, "SD"))
+        assert problem.name == "date and ID" and "about 15 Mar 2026" in problem.message, far
+    for text in ("111122223333", "1OOFT31111111111", "KHQR_1111222233334", "none"):  # another kind of ID
+        assert status("ABA", {**texts, "trx_id": text}, "date and ID") == "not checked", text
+    assert status("ABA", {**texts, "date": "Khmer date (not read)"}, "date and ID") == "not checked"
+    assert day_of_aba_id(texts["trx_id"].replace("1", "I").replace("0", "O")) == day_of_aba_id(texts["trx_id"])
+
+
+def test_aba_id_outside_the_known_points_is_less_exact() -> None:
+    points = config.ABA_ID_POINTS
+    assert list(points) == sorted(points) and list(points.values()) == sorted(points.values())  # the ID always goes up
+    first, last = date(*min(points)), date(*max(points))
+    assert day_of_aba_id(f"{points[max(points)]}000000") == (pytest.approx(last.toordinal()), config.ABA_ID_DAYS_OFF)
+    # After the last point the app goes on with the speed of the last three months, and allows more days.
+    speed = (points[max(points)] - points[(last.year, last.month - 3, last.day)]) / 91
+    about, off = day_of_aba_id(f"{points[max(points)] + 80 * speed:.0f}000000")
+    assert about == pytest.approx(last.toordinal() + 80, abs=0.5) and off == pytest.approx(config.ABA_ID_DAYS_OFF + 10, abs=0.1)
+    # Before the first point: old IDs are not known, but a new date on an old receipt is still found.
+    old = {**ABA, "trx_id": "20000123456"}
+    assert status("ABA", {**old, "date": f"Jan 05, {first.year - 2} 10:30 AM"}, "date and ID") == "not checked"
+    assert status("ABA", {**old, "date": "Dec 10, 2026 10:30 AM"}, "date and ID") == "problem"
 
 
 def test_time_must_fit_a_khqr_id() -> None:

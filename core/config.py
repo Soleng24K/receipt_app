@@ -97,6 +97,21 @@ MUST_FIND: dict[str, tuple[str, ...]] = {
     "WING": ("amount", "amount2", "trx_id", "date"),
 }
 
+# ABA has no date in the ID, but the number always goes up: about 70 million a day at the end of 2026. So the ID shows
+# about which day it is from (core/text_rules.py). Day -> the first 5 digits of the 11-digit "Trx. ID" at the start of
+# that day. Worked out from 64 real receipts, so these are not IDs of real receipts.
+# Keep it up to date: add a line from a new real receipt every month (the day, and the first 5 digits of its ID).
+ABA_ID_POINTS: dict[tuple[int, int, int], int] = {
+    (2025, 10, 1): 42280, (2025, 10, 16): 42967, (2025, 11, 1): 43741, (2025, 11, 16): 44490, (2025, 12, 1): 45239,
+    (2025, 12, 16): 45988, (2026, 1, 1): 46796, (2026, 1, 16): 47587, (2026, 2, 1): 48430, (2026, 2, 16): 49253,
+    (2026, 3, 1): 49972, (2026, 3, 16): 50775, (2026, 4, 1): 51666, (2026, 4, 16): 52472, (2026, 5, 1): 53242,
+    (2026, 5, 16): 54080, (2026, 6, 1): 54985, (2026, 6, 16): 55832, (2026, 7, 1): 56657, (2026, 7, 16): 57572,
+    (2026, 8, 1): 58501, (2026, 8, 16): 59447, (2026, 9, 1): 60415, (2026, 9, 16): 61332, (2026, 10, 1): 62241,
+    (2026, 10, 16): 63222, (2026, 11, 1): 64255, (2026, 11, 16): 65223, (2026, 12, 1): 66192, (2026, 12, 16): 67166,
+}
+ABA_ID_DAYS_OFF = 2.0     # the date can be this many days away from the day of the ID (1.3 at most on 118 real receipts)
+ABA_ID_DRIFT = 1 / 8      # after the last point the app must guess: one day more for every 8 days (6 days after 60 days)
+
 # Words printed next to each field on the receipt (lower case). Longer phrases win over shorter ones,
 # so "to account" is not mistaken for "account". Tuned on the demo receipts in data/demo/.
 # - "amount2" has no labels of its own: the second amount found becomes amount2 (see core/ocr.py).
