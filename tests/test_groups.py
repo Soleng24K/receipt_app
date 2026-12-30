@@ -233,6 +233,29 @@ def test_aba_payment_received_by_a_shop(first: str, unsure: str) -> None:
     assert new_values(groups, fields)["trx_no"].text == "KHQR_5555666677778"  # the model scores it
 
 
+def test_letters_in_the_aba_circle_are_not_a_row() -> None:
+    image, items = receipt(list(ABA.items()), title="", unsure="(Qeawiauzm:")
+    circle = TextItem("PV", (32, 84, 70, 114), 0.95)  # looks like the label "APV", next to the big amount
+    groups = find_groups(image, [circle, *items], "ABA")
+    assert len(groups) == 6 and PROBLEM not in statuses(groups) and EDITED not in statuses(groups)
+
+
+def test_long_value_on_two_lines_with_the_label_between_them() -> None:
+    rows = {k.replace("(Qeawiauzm:", "Trx. ID:"): v for k, v in ABA.items() if k != "To account:"}
+    image, items = receipt([*list(rows.items())[:4], ("Sender:", ""), ("To account:", "SOK DARA (001222333)"), *list(rows.items())[4:]])
+    label = next(i for i in items if i.text == "Sender:")
+    first, second = (TextItem(text, (400, int(label.cy + move - 8), 700, int(label.cy + move + 8)), 0.9)
+                     for text, move in (("SOK DARA AND CHAN BOPHA", -11), ("AND LY MONY", 11)))
+    items += [first, second]
+    groups = find_groups(image, items, "ABA")
+    sender = next(n for n, g in enumerate(groups) if g.label == "Sender:")
+    assert groups[sender].value == first.text and groups[sender + 1].value == second.text and groups[sender + 1].second_line
+    assert PROBLEM not in statuses(groups)
+    fields = ocr.find_fields(items)
+    fields = {**fields, **new_values(groups, fields)}
+    assert fields["sender"].text == first.text and fields["other"].text == second.text  # both lines get a score
+
+
 def test_label_on_two_lines() -> None:
     """On a narrow screen ABA prints "Transaction hash" and "#:" under each other, and the value next to both."""
     image, items = receipt([*SHOP[:-1], ("Transaction hash", ""), ("#:", "")], unsure="#:")

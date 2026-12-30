@@ -7,7 +7,8 @@
 5. Does the text agree with itself?                  (core.text_rules)
 6. Look for an earlier check, then save this one     (core.db)
 
-The result is EDITED when the model flags a value on every cut (config.SECOND_LOOK), or when a label was changed.
+The result is EDITED when the model flags a value on most cuts (config.SECOND_LOOK), when a label was changed, or when
+the date or the amounts do not fit (config.EDIT_RULES).
 When nothing is flagged, but there is a warning, the state is CHECK ("Please check"): the model marks a value on
 some cuts only, a row or a text rule has a problem, a value was not found, the layout is not known, or the
 picture is too small for the model. The green result is only for
@@ -59,12 +60,13 @@ class CheckResult:
     duplicate: db.Duplicate | None
     rules: list[text_rules.Rule] = dc_field(default_factory=list)
     missing: list[str] = dc_field(default_factory=list)  # values that every receipt of this bank has
-    # flagged, but it is a Khmer date or name, a small picture, or in `moving`
-    unsure: list[str] = dc_field(default_factory=list)
-    moving: list[str] = dc_field(default_factory=list)   # flagged on the normal cut, but not on every cut
+    unsure: list[str] = dc_field(default_factory=list)   # flagged, but it is a Khmer date or name, or a small picture
+    moving: list[str] = dc_field(default_factory=list)   # flagged on the normal cut, but not on most cuts
     small: bool = False                                  # less wide than config.MIN_WIDTH
+    khmer_rows: bool = False                             # an ACLEDA receipt with labels in Khmer: never edited or genuine
     rows: list[groups.Group] = dc_field(default_factory=list)  # the groups: a label and its value
     layout_problems: list[str] = dc_field(default_factory=list)  # a missing row or a changed title
+    edit_rules: list[str] = dc_field(default_factory=list)  # names of text rules that make it edited
     top_group: Box | None = None                         # circle, name and big amount, for the preview
 
     @property
@@ -82,9 +84,9 @@ class CheckResult:
         """Why this is not a clear Genuine. Only names of rules and fields, so it can be saved."""
         wrong = [f"label of row {n + 1}" for n, g in enumerate(self.rows) if g in self.wrong_rows]
         layout = ["layout not known"] if not self.layout else ["rows or title do not fit"] if self.layout_problems else []
-        return (["small picture"] if self.small else []) + layout + wrong + [
+        return (["small picture"] if self.small else []) + (["ACLEDA in Khmer"] if self.khmer_rows else []) + layout + wrong + [
             r.name for r in self.problems] + [f"not found: {name}" for name in self.missing] + [
-            f"not sure: {name}" for name in self.unsure]
+            f"not sure: {name}" for name in (*self.unsure, *self.moving)]
 
     @property
     def state(self) -> str:
@@ -99,7 +101,12 @@ class CheckResult:
     @property
     def flagged(self) -> list[FieldResult]:
         """Fields at or above the receipt cut-off (the ones that make it EDITED)."""
-        return [f for f in self.scored if f.score >= self.receipt_cutoff and f.name not in self.unsure]
+        return [f for f in self.scored if f.score >= self.receipt_cutoff and f.name not in (*self.unsure, *self.moving)]
+
+    @property
+    def broken(self) -> list[text_rules.Rule]:
+        """Text rules that are enough to call the receipt edited."""
+        return [r for r in self.problems if r.name in self.edit_rules]
 
     def field(self, name: str) -> FieldResult | None:
         return next((f for f in self.fields if f.name == name), None)
@@ -132,17 +139,15 @@ def _not_scored(name: str, text: str) -> bool:
 
 
 def _moving(image: Image.Image, marked: dict[str, Box], scorer: Scorer, cutoff: float) -> list[str]:
-    """The second look: which marked values does the model not mark on every cut of config.SECOND_LOOK?
+    """The second look: which marked values does the model mark on less than config.MARKED_CUTS of the five cuts?
 
-    On some real receipts the score falls from 0.9 to 0.0 when the cut is a few pixels wider. One low score is
-    enough, so such a value is not cut again.
+    On some real receipts the score falls from 0.9 to 0.0 when the cut is a few pixels wider.
     """
-    sure = dict(marked)
-    for margins in config.SECOND_LOOK:
-        if sure:
-            scores = scorer(preprocess.prepare_fields(image, sure, margins))
-            sure = {name: box for name, box in sure.items() if scores[name] >= cutoff}
-    return [name for name in marked if name not in sure]
+    count = dict.fromkeys(marked, 1)  # the normal cut
+    for margins in config.SECOND_LOOK if marked else ():
+        for name, score in scorer(preprocess.prepare_fields(image, marked, margins)).items():
+            count[name] += score >= cutoff
+    return [name for name in marked if count[name] < config.MARKED_CUTS]
 
 
 def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: float,
@@ -164,7 +169,7 @@ def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: 
     fields = {**fields, **groups.new_values(rows, fields)}
     fields = {name: replace(fields[name], box=preprocess.value_box(image, fields[name].box, name in config.SIGNED_FIELDS))
               for name in config.FIELDS if name in fields}
-    to_score = {name: f.box for name, f in fields.items() if name in config.SCORED_FIELDS and not _not_scored(name, f.text)}
+    to_score = {name: f.box for name, f in fields.items() if name in config.SCORED_FIELDS and not _not_scored(name, f.text) and not f.two_lines}
     if not {"amount", "date", "from_account", "to_account"} & set(to_score):
         raise ReceiptError("The app could not find the amount, date or account numbers on this "
                            "receipt. Make sure this is a full screenshot from ABA, ACLEDA or WING.")
@@ -179,19 +184,31 @@ def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: 
     # read. So a flagged value is "please check" there and not "edited".
     small = image.width < config.MIN_WIDTH
     khmer = [name for name, f in fields.items() if ocr.unreadable_name(f)]
-    unsure = [name for name, score in scores.items()
-              if score >= receipt_cutoff and (small or name in khmer or fields[name].text == ocr.KHMER_DATE_TEXT)]
-    moving = _moving(image, {name: to_score[name] for name, score in scores.items()
-                             if score >= receipt_cutoff and name not in unsure}, scorer, receipt_cutoff)
-    unsure += moving
-    sure = {name: score for name, score in scores.items() if name not in unsure}
+    # An ACLEDA receipt in Khmer: no label can be read. v6 learned only 8 of them and marks many real ones.
+    khmer_rows = layout == "ACLEDA" and not any(g.status == groups.OK for g in rows)
+    marked = {name: to_score[name] for name, score in scores.items() if score >= receipt_cutoff}
+    moving = [] if small else _moving(image, marked, scorer, receipt_cutoff)
+    unsure = [name for name in marked if name not in moving
+              and (small or khmer_rows or name in khmer or fields[name].text == ocr.KHMER_DATE_TEXT)]
+    sure = {name: score for name, score in scores.items() if name not in (*unsure, *moving)}
     result = detector.decide(sure, receipt_cutoff) if sure else detector.GENUINE
     if any(g.status == groups.EDITED for g in rows) and not small:
         result = detector.EDITED
 
     step("Comparing the text")
-    rules = text_rules.check_text(layout, {name: f.text for name, f in fields.items()}, ocr.find_circle(items, fields),
-                                  khmer)
+    long_name = "name_top" in fields and fields["name_top"].two_lines  # its last word can be cut off, so the circle can differ
+    rules = text_rules.check_text(layout, {name: f.text for name, f in fields.items()},
+                                  None if long_name else ocr.find_circle(items, fields), khmer)
+    # In Khmer the rows are found by their order, so an amount can be in the wrong place.
+    broken = [] if small or khmer_rows else [
+        r.name for r in text_rules.problems(rules) if r.name in config.EDIT_RULES
+        and min(fields[f].confidence for f in r.fields if f in fields) >= config.READ_WELL]
+    if broken:
+        result = detector.EDITED
+    # ABA fades out the end of a long name, and the model takes that for an edit. So a name on two lines is not scored,
+    # but it must be the same as the name in the rows, which is scored.
+    if long_name and not any(r.name == "same name" and r.status == text_rules.OK for r in rules):
+        unsure.append("name_top")
     missing = [name for name in config.MUST_FIND.get(layout or "", ())
                if name not in fields and not (name == "amount2" and "debit" in fields)]
 
@@ -215,8 +232,10 @@ def verify_receipt(data: bytes, *, reader: Any, scorer: Scorer, receipt_cutoff: 
         unsure=unsure,
         moving=moving,
         small=small,
+        khmer_rows=khmer_rows,
         rows=rows,
         layout_problems=groups.layout_problems(items, rows, layout),
+        edit_rules=broken,
         top_group=groups.top_box(items, fields.get("amount"), rows, layout),
     )
     check_id = db.save_check(image_sha256=sha, trx_id=text("trx_id"), amount=text("amount"),

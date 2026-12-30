@@ -83,6 +83,16 @@ def test_both_amounts_must_be_the_same() -> None:
     assert status("ACLEDA", {"amount": "24.95 $", "debit": "-101,000 KHR"}, "same amount") == "not checked"
 
 
+def test_zero_read_as_the_letter_o() -> None:
+    assert same_amount("-2o,000.00 KHR", "20,000.00 KHR") is True and same_amount("1O.00 USD", "10.00 USD") is True
+    assert same_amount("-2o,000.00 KHR", "30,000.00 KHR") is False
+
+
+def test_long_name_that_is_cut_off_is_the_same_name() -> None:
+    assert same_name("SOK DARA AND CHAN BOPHA AND LY", "SOK DARA AND CHAN BOPHA AND LY MONY") is True
+    assert same_name("SOK DARA AND CHAN BOPHA", "SOK DARA AND LY MONY AND CHAN") is False
+
+
 def test_amount_with_a_lost_digit_is_not_compared() -> None:
     for a, b in (("-7.4 USD", "7.14 USD"), ("7.14 USD", "7.1 USD")):  # a bank prints two decimals: OCR lost one of them
         assert same_amount(a, b) is None, (a, b)

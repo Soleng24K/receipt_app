@@ -48,12 +48,12 @@ Receipt screenshot
    │
    └─► EfficientNet-B0 model ─► a score from 0 to 1 for each field
 
-a field score ≥ 0.58, also when the field is cut
-a little larger or smaller, or a label was
-changed? ────────────────────────────────────────► EDITED
-no, but a score ≥ 0.58 on some cuts only, a row
-or the text does not fit, a field
-was not found, or the picture is too small? ─────► PLEASE CHECK
+a field score ≥ 0.58 on 3 of 5 cuts, a changed
+label, a date that does not fit the ID, or two
+different amounts? ──────────────────────────────► EDITED
+no, but a row or a name does not fit, a field was
+not found, the picture is too small, or it is an
+ACLEDA receipt in Khmer? ────────────────────────► PLEASE CHECK
 otherwise ───────────────────────────────────────► GENUINE
 ```
 
@@ -210,8 +210,7 @@ PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
   compare it, and labels in Khmer are not checked.
 - A real receipt with rows we have not seen yet gets Please check, until its labels are added to
   `config.ROW_LABELS`.
-- Some real receipts, most often from ACLEDA, get Please check (12 of 60) or Edited (3 of 60), because the model is not
-  sure about a value. Compare the payment with the bank app.
+- Every ACLEDA receipt in Khmer gets Please check. The model learned only 8 of them and marks many real ones.
 - Small pictures (less than 700 px wide) are always Please check, because the model is often wrong on them.
   In Telegram, ask for the screenshot as a file, not as a photo.
 - Text outside the groups is not checked: the logo, the footer, and the kind of transfer on WING receipts.

@@ -25,9 +25,15 @@ DEMO_DIR = DATA_DIR / "demo"
 # is the "cutoff" in runs_v6/from_v5/metrics.json. Change the model and the cut-off together.
 RECEIPT_CUTOFF = 0.58
 # The second look: a value at or above the cut-off is cut again with these margins (left, top, right, bottom, as
-# parts of the normal padding). Only when the model marks it on every cut is it "edited", else "please check".
+# parts of the normal padding). The model must mark it on most of these cuts too (MARKED_CUTS).
 # The training code used margins of 0.5 to 1.7, so the model knows all of these cuts.
 SECOND_LOOK = ((0.6, 0.6, 0.6, 0.6), (1.6, 1.6, 1.6, 1.6), (0.6, 1.6, 1.6, 0.6), (1.6, 0.6, 0.6, 1.6))
+# A value is "edited" when the model marks it on at least this many of the five cuts (the normal one and the four above).
+MARKED_CUTS = 3
+# Text rules that are enough for "edited": the bank itself prints these numbers two times, and they never differ on
+# our real receipts. The other rules compare names, which OCR often reads wrong, so they only mean "please check".
+EDIT_RULES: tuple[str, ...] = ("date and ID", "same amount")
+READ_WELL = 0.5  # OCR must be at least this sure about both values, else it is only "please check"
 
 # --- Preprocessing (must match cut() and fit() in make_data.py, the v6 training code) ----------
 ELA_QUALITY = 90          # re-save as JPEG at this quality
@@ -203,6 +209,7 @@ LABEL_ALIKE = 0.75        # how much of a label must be the same letters. OCR ca
 LABEL_READABLE = 0.5      # OCR is less sure than this about labels in Khmer (0.49 at most on our receipts)
 LABEL_READABLE_IN_KHMER = 0.8  # the same for receipts where all labels are in Khmer. Higher, to be on the safe side
 NAME_READABLE = 0.2       # OCR is less sure than this about names in Khmer (0.12 at most). Latin names have 0.26 or more
+KHMER_NAME_DIGITS = 7      # a name at the top that is read as at most this many digits is a name in Khmer, like "648 38"
 DIGIT_NAME_READABLE = 0.5  # the same for a name that is read as digits, which OCR does with some Khmer names (0.4 at most)
 CIRCLE_SIZE = 0.35        # the letters in the ABA circle are at least this high, compared with the big amount (0.42 on
                           # our receipts). The text in a shop logo is smaller (0.28)

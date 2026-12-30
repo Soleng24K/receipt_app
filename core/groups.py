@@ -70,7 +70,8 @@ def _letter_height(image: np.ndarray, box: Box) -> int:
 
 def _rows(items: list[TextItem], labels: list[str]) -> list[tuple[list[TextItem], list[TextItem]]]:
     """(label items, value items) of every row. Empty when fewer than 3 labels can be read (labels in Khmer)."""
-    left = [i for i in items if i.box[0] < 0.3 * max(j.box[2] for j in items)]
+    hero = ocr._hero_amount(items)  # the letters in the ABA circle ("PV") are above the rows, and look like the label "APV"
+    left = [i for i in items if i.box[0] < 0.3 * max(j.box[2] for j in items) and (hero is None or i.cy > hero.box[3])]
     sure = [i for i in left if max(ocr.alike(i.text, label) for label in labels) >= config.LABEL_ALIKE]
     if len(sure) < 3:
         return []
@@ -103,6 +104,14 @@ def _rows(items: list[TextItem], labels: list[str]) -> list[tuple[list[TextItem]
                        key=lambda i: i.box[0])
         rows.append((label, value))
         used.update(label + value)
+    for n, (label, value) in enumerate(rows):
+        if not value:  # a long value on two lines, with the label between them. The second line becomes a row of its own
+            at = label[0]
+            near = [i for i in items if i not in used and i.box[0] >= label[-1].box[2] and 0 < at.cy - i.cy <= 1.3 * at.height]
+            if near:
+                line = sorted((i for i in near if ocr._same_line(near[0], i)), key=lambda i: i.box[0])
+                rows[n] = (label, line)
+                used.update(line)
     top, bottom = column[0].box[1], column[-1].box[3]
     for item in sorted((i for i in items if i not in used and top <= i.cy <= bottom), key=lambda i: i.box[0]):
         if item not in used:  # a value on a line without a label
@@ -161,6 +170,10 @@ def find_groups(image: Image.Image, items: list[TextItem], layout: str | None) -
         if (above.known in config.TWO_LINE_LABELS and above.value_box and not group.label
                 and abs(group.value_box[0] - above.value_box[0]) <= 0.5 * step
                 and group.value_box[1] - above.value_box[1] < config.TWO_LINE_GAP * step):
+            groups[n] = replace(group, second_line=True)
+        if (above.label_box and above.value_box and not group.label  # the label is between the two lines
+                and above.value_box[1] + above.value_box[3] < above.label_box[1] + above.label_box[3]
+                < group.value_box[1] + group.value_box[3] and group.value_box[1] - above.value_box[1] < config.TWO_LINE_GAP * step):
             groups[n] = replace(group, second_line=True)
     sizes = [size for size, g in zip(sizes, groups) if not g.second_line]
     whole = [g for g in groups if not g.second_line]

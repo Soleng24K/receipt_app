@@ -48,7 +48,7 @@ If the app prepares images differently, the model gives wrong answers **without 
 | Input | RGB (3) then ELA (3), each normalised with ImageNet mean/std. The v6 model reads the **RGB channels only** |
 | Model | one torchvision EfficientNet-B0, 3 channels, Dropout + Linear(1) head: `model/rgb.pt` (`runs_v6/from_v5/best.pt`) |
 | Field score | sigmoid(model(RGB crop)) |
-| Receipt result | EDITED if a field score ≥ `config.RECEIPT_CUTOFF` (**0.58**) on the normal cut **and** on the four cuts of the second look; see "Three results" |
+| Receipt result | EDITED if a field score ≥ `config.RECEIPT_CUTOFF` (**0.58**) on at least `config.MARKED_CUTS` (3) of five cuts: the normal one and the four of the second look; see "Three results" |
 
 `crop_box()` and `fit()` in `core/preprocess.py` do the same as the v6 training code. `ink_box()` is
 from v4: it turns loose OCR boxes into the tight boxes v5 and v6 were trained on. `tests/test_preprocess.py`
@@ -63,17 +63,20 @@ name at the top. The model learned all of them. It did **not** learn labels: it 
 never give it a label. One value is not scored: the fee when it only says "Free" (`config.NOT_SCORED_TEXT`).
 
 **The second look** (`_moving()` in `core/pipeline.py`): a marked value is cut again with the four margins of
-`config.SECOND_LOOK`, which are inside the range of the training (0.5 to 1.7 times the padding). If one of these
-scores is below the cut-off, the value is "not sure" and the result is Please check. Never make it Genuine: some
-real edits fail the second look too. The score on the page is always the one of the normal cut.
+`config.SECOND_LOOK`, which are inside the range of the training (0.5 to 1.7 times the padding). The value is edited when the
+model marks it on at least 3 of the 5 cuts. On 1 or 2 cuts ("moving") it is Please check. Never make
+it Genuine: one of our edited receipts is marked on 1 cut only. The score on the page is always the one of the normal cut.
 
 ## Three results
 
 | Result | When |
 |---|---|
-| **Edited** (red) | the model flags at least one value on every cut, or a label was changed |
-| **Please check** (orange) | no value is flagged, but a row, the layout or a text rule has a problem, a value of `config.MUST_FIND` was not found, a value is flagged on some cuts only, a Khmer date or name is flagged, or the layout is not known. Also every picture less than `config.MIN_WIDTH` (700 px) wide |
+| **Edited** (red) | the model flags at least one value on most cuts, a label was changed, or a rule of `config.EDIT_RULES` has a problem: the date does not fit the ID, or the two amounts are not the same |
+| **Please check** (orange) | nothing of the above, but a row, the layout or another text rule (names) has a problem, a value of `config.MUST_FIND` was not found, a value is flagged on 1 or 2 cuts only, a Khmer date or name is flagged, or the layout is not known. Also every picture less than `config.MIN_WIDTH` (700 px) wide, and every ACLEDA receipt in Khmer |
 | **Genuine** (green) | nothing is flagged, every value of `config.MUST_FIND` was found, and no text rule has a problem |
+
+Use Please check only when the app really cannot know. An ACLEDA receipt in Khmer (`khmer_rows`: no label can be read) stays
+Please check until a model has learned them: v6 marks many real ones.
 
 Never show the green result when a value was not found: nobody looked at it, so an edit can hide there.
 On pictures less than 700 px wide the model is wrong too often (at 60% of the size it flags 22 of 30 real
@@ -95,9 +98,12 @@ field in `config.FIELD_LABELS` (or `config.ROW_ONLY_LABELS`), so the model score
 
 ### Text rules (`core/text_rules.py`)
 
-The text rules look at the words and numbers, not at the pixels. A problem is only
-"Please check", because OCR can read a letter wrong. When a value cannot be read well, the rule is
-"not checked".
+The text rules look at the words and numbers, not at the pixels. A problem with the date and the ID or with the two amounts
+is **Edited** (`config.EDIT_RULES`), when OCR was at least `config.READ_WELL` sure about both values and the picture is not small. A problem with a name is only "Please check", because OCR often reads
+names wrong. When a value cannot be read well, the rule is "not checked". A name in Khmer is read as a few digits or as letters
+with digits ("6488 38"): `ocr.unreadable_name()` finds these, and they are not compared.
+ABA prints a long name at the top on two lines and fades out the end. The model takes the fade for an edit, so this name is
+not scored (`Field.two_lines`), but it must be the same as the name in the rows, which is scored.
 
 1. Every value fits its label: "14.50 $" is not a transaction ID (`fits_label`).
 2. ABA: the two letters in the circle are the first letters of the name at the top. Small letters in a shop logo
