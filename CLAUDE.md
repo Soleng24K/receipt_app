@@ -113,6 +113,12 @@ The text rules look at the words and numbers, not at the pixels. A problem is on
 | ACLEDA Reference No., KHQR (17 or 18 digits) | the first 12 digits: year, month, day, hour and minute (up to 2 minutes of difference is normal) |
 | ACLEDA Reference No., QR (11 digits) | the first 4 digits: last digit of the year and day of the year (3 digits) |
 
+6. ABA has no day in the ID, but its 11-digit "Trx. ID" always goes up with time. `config.ABA_ID_POINTS` has the first
+   5 digits for the 1st and 16th of each month, and `text_rules.day_of_aba_id()` works out the day in between. The date
+   may be 2 days away from it. After the last point the app must guess, so it allows one day more for every 8 days.
+   **Add a point from a new real ABA receipt every month**, or the rule finds less and less. A changed time, or a date
+   moved by a day or two, is not found. An ID from before the first point is only checked for a much newer date.
+
 ### Currency signs (`text_rules.clean_money`)
 
 EasyOCR does not know the riel sign (៛) and reads it as "$", and it often reads "$" as "S". So never trust the sign

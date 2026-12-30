@@ -12,6 +12,8 @@ also work when the picture is too small to see the marks of an edit:
 4. The name at the top is also in the rows (ACLEDA, and ABA receipts with "Received from").
 5. ACLEDA and WING write the day of the payment inside the ID. It is the same as the date. ACLEDA KHQR
    receipts have the time in the ID too.
+6. ABA has no date in the ID, but the number always goes up. So the ID shows about which day it is from, and the
+   date must be close to it.
 
 A problem means "please check this by eye". It is not proof, because OCR can read a letter wrong.
 "Not checked" means that a value is missing or could not be read well enough to compare it.
@@ -96,7 +98,7 @@ def fits_label(name: str, text: str) -> bool:
 
 
 def day_in_id(layout: str | None, trx_id: str | None) -> date | None:
-    """The day of the payment that ACLEDA and WING write inside the ID. ABA IDs do not have it."""
+    """The day of the payment that ACLEDA and WING write inside the ID. For ABA see day_of_aba_id()."""
     t, today = re.sub(r"\s", "", str(trx_id or "")).upper(), date.today()
     day = None
     try:
@@ -113,6 +115,39 @@ def day_in_id(layout: str | None, trx_id: str | None) -> date | None:
         return None
     # A day that is not possible means that this is another kind of ID, without the day inside.
     return day if day and date(2015, 1, 1) <= day <= today + timedelta(days=1) else None
+
+
+def day_of_aba_id(trx_id: str | None) -> tuple[float, float] | None:
+    """About which day an ABA ID is from (as in date.toordinal(), .5 = midday), and how many days this can be wrong."""
+    t = _digits(re.sub(r"\s", "", str(trx_id or "")).upper())
+    if not re.fullmatch(r"\d{11}", t):  # another kind of ID
+        return None
+    number = int(t) / 1e6
+    known = [(date(*day).toordinal(), value) for day, value in sorted(config.ABA_ID_POINTS.items())]
+    last = known[-1][0]
+    if number > known[-1][1]:            # newer than the last point: go on with the speed of the last three months
+        a, b = [p for p in known if p[0] <= last - 90][-1], known[-1]
+    else:                                # between two points, or older than the first one
+        a, b = next(((p, q) for p, q in zip(known, known[1:]) if number <= q[1]))
+    about = a[0] + (number - a[1]) * (b[0] - a[0]) / (b[1] - a[1])
+    return about, config.ABA_ID_DAYS_OFF + max(0.0, about - last) * config.ABA_ID_DRIFT
+
+
+def _aba_date_rule(texts: dict[str, str]) -> Rule:
+    """Is the date of an ABA receipt close to the day of its ID?"""
+    day, found = read_day(texts.get("date")), day_of_aba_id(texts.get("trx_id"))
+    good, when = None, ""
+    if day and found:
+        about, off = found
+        minutes = read_minutes(texts.get("date"))
+        printed = day.toordinal() + (720 if minutes is None else minutes) / 1440
+        first = date(*min(config.ABA_ID_POINTS))
+        if about < first.toordinal():    # an old ID: we only know that it is from before the first point
+            good, when = None if printed <= first.toordinal() + off else False, f"before {first.day} {first:%b %Y}"
+        else:
+            guess = date.fromordinal(int(about))
+            good, when = abs(printed - about) <= off, f"about {guess.day} {guess:%b %Y}"
+    return _rule("date and ID", ("date", "trx_id"), good, f"The date does not fit the ID: the ID is from {when}.")
 
 
 def _digits(text: str) -> str:
@@ -196,6 +231,8 @@ def check_text(layout: str | None, texts: dict[str, str], circle: str | None = N
                            True if True in same else None if None in same else False,
                            "The name at the top is not the same as the names in the rows."))
 
+    if layout == "ABA":
+        rules.append(_aba_date_rule(texts))
     if layout in ("ACLEDA", "WING"):
         day = read_day(texts.get("date"))
         found = [(f, d) for f in ("trx_id", "id2") if (d := day_in_id(layout, texts.get(f)))]
