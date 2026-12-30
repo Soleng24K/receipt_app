@@ -317,6 +317,14 @@ def test_a_field_knows_how_sure_ocr_was() -> None:
     assert fields["receiver"].confidence == 0.1
 
 
+def test_long_name_at_the_top_on_two_lines() -> None:
+    long = [i for i in ABA_RECEIVED if i.text != "SOK DARA" or i.box[1] > 400] + [
+        item("SOK DARA AND CHAN", 580, 184, 1000, 234), item("BOPHA AND LY MONY", 244, 246, 700, 296)]
+    name = find_fields(long)["name_top"]
+    assert name.text == "SOK DARA AND CHAN BOPHA AND LY MONY" and name.two_lines and name.box == (580, 184, 1000, 234)
+    assert not find_fields(ABA_RECEIVED)["name_top"].two_lines
+
+
 def test_khmer_names_on_aba_are_found_but_not_read() -> None:
     """OCR reads a Khmer name as digits, and it is not sure about it."""
     rows = [i for i in ABA_RECEIVED if i.box[1] > 240 or i.text in ("SD", "5.00 USD")]
@@ -328,8 +336,13 @@ def test_khmer_names_on_aba_are_found_but_not_read() -> None:
     assert fields["amount"].text == "5.00 USD" and fields["name_top"].text == "88216 nb"
     sure = [TextItem("20,000", (242, 184, 455, 232), 0.95)]  # a real number under the amount is not a name
     assert "name_top" not in find_fields(rows + sure)
+    digits = [TextItem("6480 38", (242, 184, 375, 232), 0.95)]  # a few digits without a point: a Khmer name, OCR is just sure
+    assert unreadable_name(find_fields(rows + digits)["name_top"])
+    paid = [TextItem("Paid by", (240, 184, 330, 232), 0.9), TextItem("6488", (326, 178, 420, 240), 0.9), TextItem("{8", (418, 184, 470, 232), 0.3)]
+    name = find_fields(rows + paid)["name_top"]  # its box can touch the label
+    assert name.box == (326, 178, 470, 240) and unreadable_name(name)
     assert not unreadable_name(find_fields(ABA_RECEIVED)["name_top"])
-    for text, confidence, khmer_name in (("SOK DARA", 0.26, False), ("HIU 8nQ", 0.12, True), ("61088", 0.4, True), ("61088", 0.95, False)):
+    for text, confidence, khmer_name in (("SOK DARA", 0.26, False), ("HIU 8nQ", 0.12, True), ("6u8u {s", 0.29, True), ("SHOP 168", 0.9, False), ("61088", 0.4, True), ("61088", 0.95, False)):
         assert unreadable_name(Field("receiver", text, (0, 0, 9, 9), confidence)) is khmer_name, text
     assert not unreadable_name(Field("trx_id", "61088", (0, 0, 9, 9), 0.1))  # only names
 
