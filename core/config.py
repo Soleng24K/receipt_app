@@ -2,7 +2,7 @@
 
 Must match the training code exactly (see CLAUDE.md):
 ELA quality 90, ELA scale 20, box tightened to the ink, crop 128 x 512 with fit(), ImageNet
-normalisation. Model v5 = one model that reads the normal (RGB) crop of each field.
+normalisation. Model v6 = one model that reads the normal (RGB) crop of each field.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ from pathlib import Path
 # --- Paths -------------------------------------------------------------------------------------
 ROOT = Path(__file__).resolve().parent.parent
 MODEL_DIR = ROOT / "model"
-RGB_WEIGHTS_PATH = MODEL_DIR / "rgb.pt"  # 3 input channels: RGB only (runs_v5/rgb_aug/best.pt)
+RGB_WEIGHTS_PATH = MODEL_DIR / "rgb.pt"  # 3 input channels: RGB only (runs_v6/from_v5/best.pt)
 METRICS_PATH = MODEL_DIR / "metrics.json"          # optional: test results for the Model page
 CUTOFF_TABLE_PATH = MODEL_DIR / "cutoff_table.csv"  # optional: trade-off chart on the Model page
 DATA_DIR = ROOT / "data"
@@ -21,15 +21,15 @@ DEMO_DIR = DATA_DIR / "demo"
 
 # --- Decision ----------------------------------------------------------------------------------
 # A receipt is EDITED when its highest field score is at or above this. It belongs to the model file:
-# train.py (v5) chose it on receipts the model never trained on (9 real, 12 edited by hand), and it
-# is the "cutoff" in runs_v5/rgb_aug/metrics.json. Change the model and the cut-off together.
-RECEIPT_CUTOFF = 0.36
+# train.py (v6) chose it on receipts the model never trained on (41 real, 26 edited by hand), and it
+# is the "cutoff" in runs_v6/from_v5/metrics.json. Change the model and the cut-off together.
+RECEIPT_CUTOFF = 0.58
 # The second look: a value at or above the cut-off is cut again with these margins (left, top, right, bottom, as
 # parts of the normal padding). Only when the model marks it on every cut is it "edited", else "please check".
 # The training code used margins of 0.5 to 1.7, so the model knows all of these cuts.
 SECOND_LOOK = ((0.6, 0.6, 0.6, 0.6), (1.6, 1.6, 1.6, 1.6), (0.6, 1.6, 1.6, 0.6), (1.6, 0.6, 0.6, 1.6))
 
-# --- Preprocessing (must match cut() and fit() in make_data.py, the v5 training code) ----------
+# --- Preprocessing (must match cut() and fit() in make_data.py, the v6 training code) ----------
 ELA_QUALITY = 90          # re-save as JPEG at this quality
 ELA_SCALE = 20            # multiply the absolute difference by this, then clip to 0-255
 INK_PAD_PX = 4            # ink_box(): look this far around the OCR box for the text
@@ -80,12 +80,11 @@ FIELDS: dict[str, str] = {
     "other": "Other value",  # the value of a row whose label the app does not know
 }
 
-# Fields the model scores: every value the app reads. v5 learned all of them, and on 30 real receipts
-# the highest score of a name, an ID, a bank or a hash was 0.07 (exact boxes).
+# Fields the model scores: every value the app reads. The model learned all of them.
 SCORED_FIELDS: tuple[str, ...] = tuple(FIELDS)
 
 # Values that are not scored: the fee when it is only the word "Free". It is the same picture on every WING
-# receipt. The model learned it from pictures 904 px wide only, and on real screenshots 1,652 px wide it gives
+# receipt. Model v5 learned it from pictures 904 px wide only, and on real screenshots 1,652 px wide it gave
 # 0.625 each time. A fee with a number is scored.
 NOT_SCORED_TEXT: dict[str, str] = {"fee": "Free"}
 

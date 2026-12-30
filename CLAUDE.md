@@ -33,8 +33,8 @@ python check_folder.py "C:/path/to/pictures"  # check a whole folder and count t
 
 ## CRITICAL: preprocessing must match training exactly
 
-Model **v5** was trained with these settings (training code: `cut()` and `fit()` in `make_data.py`,
-in `receipt_training_v5.zip`).
+Model **v6** was trained with these settings (training code: `cut()` and `fit()` in `make_data.py`,
+in `receipt_training_v6.zip`).
 If the app prepares images differently, the model gives wrong answers **without any error**.
 
 | Setting | Value |
@@ -45,19 +45,19 @@ If the app prepares images differently, the model gives wrong answers **without 
 | Start of the box | after the ":" that ACLEDA prints before a value, and with the whole "-" before a WING amount (`value_box`), like the training boxes |
 | Padding | 10 px × (image width / 1200), not rounded; then the corners are cut with **`int()`** (not `round()`) and clamped to the image; same box cut from RGB and ELA |
 | Crop size | `fit()`: **128 high × 512 wide**, scale = min(128/h, 512/w), sizes cut with `int()`, Pillow bilinear, pasted at the **left edge, centred vertically**; fill: RGB = crop pixel (1, 1), ELA = black |
-| Input | RGB (3) then ELA (3), each normalised with ImageNet mean/std. The v5 model reads the **RGB channels only** |
-| Model | one torchvision EfficientNet-B0, 3 channels, Dropout + Linear(1) head: `model/rgb.pt` (`runs_v5/rgb_aug/best.pt`) |
+| Input | RGB (3) then ELA (3), each normalised with ImageNet mean/std. The v6 model reads the **RGB channels only** |
+| Model | one torchvision EfficientNet-B0, 3 channels, Dropout + Linear(1) head: `model/rgb.pt` (`runs_v6/from_v5/best.pt`) |
 | Field score | sigmoid(model(RGB crop)) |
-| Receipt result | EDITED if a field score ≥ `config.RECEIPT_CUTOFF` (**0.36**) on the normal cut **and** on the four cuts of the second look; see "Three results" |
+| Receipt result | EDITED if a field score ≥ `config.RECEIPT_CUTOFF` (**0.58**) on the normal cut **and** on the four cuts of the second look; see "Three results" |
 
-`crop_box()` and `fit()` in `core/preprocess.py` do the same as the v5 training code. `ink_box()` is
-from v4: it turns loose OCR boxes into the tight boxes v5 was trained on. `tests/test_preprocess.py`
+`crop_box()` and `fit()` in `core/preprocess.py` do the same as the v6 training code. `ink_box()` is
+from v4: it turns loose OCR boxes into the tight boxes v5 and v6 were trained on. `tests/test_preprocess.py`
 checks the app's crops against the training code pixel by pixel. Any change to these settings needs
 a retrained model.
 
-The receipt cut-off is `RECEIPT_CUTOFF = 0.36` in `core/config.py`. It belongs to `rgb.pt`: v5
-training chose it on 9 real and 12 hand-edited receipts (`cutoff` in `runs_v5/rgb_aug/metrics.json`).
-**Always change the model file and the cut-off together.** Do not tune it on set 2, the final test.
+The receipt cut-off is `RECEIPT_CUTOFF = 0.58` in `core/config.py`. It belongs to `rgb.pt`: v6
+training chose it on 41 real and 26 hand-edited receipts (`cutoff` in `runs_v6/from_v5/metrics.json`).
+**Always change the model file and the cut-off together.** Do not tune it on the pictures of a final test.
 Every value the app reads is scored (`config.SCORED_FIELDS`): the value of every row, the big amount and the
 name at the top. The model learned all of them. It did **not** learn labels: it calls every label edited, so
 never give it a label. One value is not scored: the fee when it only says "Free" (`config.NOT_SCORED_TEXT`).
@@ -159,16 +159,14 @@ Create the table automatically on first run. Use parameterised queries only.
 
 ## Current status
 
-- Model: v5 (one RGB model), on `main` and `develop`; `model/rgb.pt` is in place (copied from Google
-  Drive `runs_v5/rgb_aug/`). Final test on set 2: 37 of 37 edited receipts caught, 1 of 18 real ones
-  flagged, but only 1 of 10 WING edits in pictures 900 px wide (see `model/MODEL_CARD.md`). Set 2 is
-  used now: a new model needs new test receipts.
+- Model: v6 (one RGB model, cut-off 0.58) since 30 Dec 2026; `model/rgb.pt` is in place (copied from Google Drive
+  `runs_v6/from_v5/`). On the check receipts it catches 25 of 26 edited ones and flags 0 of 41 real ones.
+- Final test of the whole app with v6 (`new_final_test`, 41 pictures, only dates edited), run **one time**: all 15 edited receipts
+  stopped (4 Edited, 11 Please check), but of 26 real ones 13 are Genuine, 10 Please check (9 ABA: the name at the top)
+  and 3 Edited (ACLEDA in Khmer). See `model/MODEL_CARD.md`. Do not run it again to tune, and do not change the rules or the
+  cut-off because of that result. A new model needs new test receipts: set 1 and set 2 are in the training of v6.
 - The app checks every value and has layout, group and text checks since 28 Dec 2026. On the first set (30 real, 30 edited
-  by hand) it marks 28 edited receipts Edited and 1 Please check, and 29 real ones Genuine and 1 Please
-  check. The version before it caught 25. Set 2 was run **one time** with this version: 37 of 37 edited
-  receipts caught, but 8 of 18 real ones flagged (all 5 WING because of the fee, and 3 ACLEDA) and 2 Please
-  check (see `model/MODEL_CARD.md`). The WING fee was fixed after it. Do not run it again to tune, and do not change the rules or the cut-off
-  because of that result.
+  by hand) it marks 29 edited receipts Edited and 1 Please check, and all 30 real ones Genuine.
 - The app (OCR, preprocessing, detector, database, three pages) is on `main`
   (shared look in `ui.py`, end-to-end check in `core/pipeline.py`).
 - Field finding reads the 14 layouts we collected first, more from new real receipts (all in `config.ROW_LABELS` and

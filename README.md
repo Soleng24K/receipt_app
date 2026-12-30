@@ -48,17 +48,17 @@ Receipt screenshot
    │
    └─► EfficientNet-B0 model ─► a score from 0 to 1 for each field
 
-a field score ≥ 0.36, also when the field is cut
+a field score ≥ 0.58, also when the field is cut
 a little larger or smaller, or a label was
 changed? ────────────────────────────────────────► EDITED
-no, but a score ≥ 0.36 on some cuts only, a row
+no, but a score ≥ 0.58 on some cuts only, a row
 or the text does not fit, a field
 was not found, or the picture is too small? ─────► PLEASE CHECK
 otherwise ───────────────────────────────────────► GENUINE
 ```
 
-The model scores every value the app reads, except a WING fee that only says "Free". The 0.36 cut-off was chosen on 9 real and 12 hand-edited
-receipts.
+The model scores every value the app reads, except a WING fee that only says "Free". The 0.58 cut-off was chosen on 41 real and 26
+hand-edited receipts.
 
 The model checks the values. The labels are checked by **layout and groups**: one row is one group, a label
 and its value. The app knows the labels of the layouts we collected (`config.ROW_LABELS`), so it sees a changed
@@ -99,7 +99,7 @@ receipt_app/
 │   └── db.py               # SQLite: save checks, find duplicates
 ├── check_folder.py         # check a whole folder of pictures and count the results (for testing)
 ├── model/
-│   ├── rgb.pt              # the trained model (copy from Google Drive, runs_v5/rgb_aug/best.pt)
+│   ├── rgb.pt              # the trained model (copy from Google Drive, runs_v6/from_v5/best.pt)
 │   ├── metrics.json        # final test results for the Model page (optional)
 │   ├── cutoff_table.csv    # cut-off trade-off table for the Model page (optional)
 │   └── MODEL_CARD.md       # what the model is, how it was trained, limits
@@ -133,7 +133,7 @@ receipt_app/
    python -m pip install -r requirements.txt
    ```
 3. **Copy the model file** from Google Drive into `model/` and rename it:
-   `MyDrive/receipt_project/runs_v5/rgb_aug/best.pt` → `model/rgb.pt`
+   `MyDrive/receipt_project/runs_v6/from_v5/best.pt` → `model/rgb.pt`
    (details in `model/README.md`).
 4. **Run the app:**
    ```bash
@@ -228,8 +228,8 @@ PCs, security settings block the separate `pip.exe` and `streamlit.exe` files.
 
 | Part | Status |
 |---|---|
-| Model | v5 (one model, `rgb.pt`, cut-off 0.36). Final test: 37 of 37 edited receipts caught, 1 of 18 real ones flagged; weak on small WING pictures (see `model/MODEL_CARD.md`) |
+| Model | v6 (one model, `rgb.pt`, cut-off 0.58). On the check receipts: 25 of 26 edited caught, 0 of 41 real flagged. Weak on ACLEDA receipts in Khmer (see `model/MODEL_CARD.md`) |
 | OCR / field reading | Reads names, IDs, accounts, amounts and dates on all layouts in `config.ROW_LABELS`, including ACLEDA in Khmer |
-| Layout, groups and text rules | Done. Final test of the whole app: 37 of 37 edited receipts caught, but 8 of 18 real ones flagged (all 5 WING receipts, because of the fee, and 3 ACLEDA) and 2 Please check. The fee was fixed and the second look was added after this test |
+| Layout, groups and text rules | Done. Final test of the whole app (30 Dec 2026, 41 new pictures): all 15 edited receipts stopped (4 Edited, 11 Please check), but only 13 of 26 real ones Genuine (10 Please check, 3 Edited). Only dates were edited in this test |
 | Database | Done (history, used-before warning) |
 | Streamlit pages | Done (Verify, History, Model) |

@@ -98,16 +98,16 @@ STEPS_HTML = """
 
 DATA_HTML = """
 <dl class="ui-kv">
-  <dt>Real receipts</dt><dd>29 for training, 9 for checking <span>(all from our own team)</span></dd>
+  <dt>Real receipts</dt><dd>144 for training, 41 for checking <span>(most from our own team)</span></dd>
   <dt>Typed values</dt><dd>Random names, numbers and dates <span>(in each bank's own font)</span></dd>
-  <dt>Field crops</dt><dd>16,760 <span>(8,676 edited, 8,084 genuine)</span></dd>
+  <dt>Field crops</dt><dd>31,762 <span>(16,338 edited, 15,424 genuine)</span></dd>
   <dt>Kinds of edit</dt><dd>Typed over, pasted digits <span>(by hand and by code)</span></dd>
   <dt>Layouts</dt><dd>ABA, ACLEDA, WING</dd>
 </dl>"""
 
 LIMITS_HTML = """
 <ul class="ui-lims">
-  <li>All real receipts came from our own team, so accuracy on other people's receipts may be lower.</li>
+  <li>Most real receipts came from our own team, so accuracy on other people's receipts may be lower.</li>
   <li>Cannot catch a perfect edit, with the same font, colour and sharpness as the original.</li>
   <li>Cannot read Khmer. It checks the pixels of a Khmer name or date, but not the text or the labels.</li>
   <li>Cannot catch a receipt made from scratch, or a real receipt sent twice. The used-before warning
@@ -142,13 +142,13 @@ else:
         ui.caption(note)
     if results.get("weak_point"):
         ui.render(ui.alert("warn", f"<strong>Weak point.</strong> {ui.esc(results['weak_point'])}"))
-ui.caption(f"Cut-off in use: {CUT:.2f}, chosen on 9 real and 12 hand-edited receipts.")
+ui.caption(f"Cut-off in use: {CUT:.2f}, chosen on 41 real and 26 hand-edited receipts.")
 
 ui.render('<hr class="ui-rule">')
 st.subheader("Cut-off trade-off")
 ui.render('<p class="ui-lead" style="margin-top:0">A receipt is marked Edited when its highest field '
           'score reaches the cut-off. A lower cut-off catches more edited receipts but also flags more '
-          f'genuine ones. We chose {CUT:.2f} on 9 real and 12 hand-edited receipts.</p>')
+          f'genuine ones. We chose {CUT:.2f} on 41 real and 26 hand-edited receipts.</p>')
 
 try:
     table = metrics.load_cutoff_table()

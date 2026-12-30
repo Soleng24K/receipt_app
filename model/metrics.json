@@ -1,11 +1,20 @@
 {
-  "test": "Final test of runs_v5/rgb_aug on set 2, pictures as they are, cut-off 0.36",
-  "receipt_level": {"roc_auc": 0.998, "recall": 1.0, "false_alarm_rate": 0.0556},
-  "field_level": {"roc_auc": 0.978, "recall": 0.9615, "false_alarm_rate": 0.0529},
+  "test": "Final test of runs_v6/from_v5 in the app on new_final_test (30 Dec 2026), model only, cut-off 0.58",
+  "receipt_level": {
+    "roc_auc": 0.767,
+    "recall": 0.6,
+    "false_alarm_rate": 0.1538
+  },
+  "field_level": {
+    "roc_auc": 0.851,
+    "recall": 0.5333,
+    "false_alarm_rate": 0.0251
+  },
   "notes": [
-    "Final test of the model: 55 pictures of 20 receipts, 37 edited and 18 genuine. The old model caught 30 of the edited ones and wrongly flagged 7 genuine ones.",
-    "The numbers above use exact field positions. The app has to find the fields by itself. When it checked every value, it caught 37 of 37, but wrongly flagged 8 of 18 genuine ones (all 5 WING receipts, because of the fee, and 3 ACLEDA receipts) and said Please check for 2 more. The WING fee was fixed after this test. Before 28 Dec 2026 it caught 34 of 37 and wrongly flagged 2 of 18.",
-    "3 of the 20 receipts were also in our training data. Without them, the model caught 31 of 31 and wrongly flagged 0 of 15."
+    "Final test of the model alone: 41 new pictures, 15 edited (only the date was changed) and 26 genuine. It was run one time.",
+    "The whole app also compares the text and looks a second time at a marked value. It stopped all 15 edited receipts (4 Edited, 11 Please check). Of the 26 genuine ones, 13 were Genuine, 10 Please check and 3 Edited.",
+    "On the receipts that were used to choose the model and the cut-off (26 edited, 41 genuine), the model caught 25 and flagged no genuine one. That number is too good, because the model was chosen on them.",
+    "The final test has no edited ABA receipt and no changed amount, name or account."
   ],
-  "weak_point": "WING receipts in small pictures. When we made every test picture 900 pixels wide, the model still caught all 27 ABA and ACLEDA edits, but only 1 of 10 WING edits. Check the original WING screenshot, not a smaller copy."
+  "weak_point": "ACLEDA receipts in Khmer. The model learned only 8 of them, and it marks real ones: 3 of the 4 in the final test were Edited. Check these receipts in the bank app."
 }
